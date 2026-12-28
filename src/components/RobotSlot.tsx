@@ -1,0 +1,484 @@
+import { Component, Suspense, useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { useGLTF } from '@react-three/drei'
+import * as THREE from 'three'
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import type { HeadMaskId, LightingMode, MaterialConfig, MotionState, RobotSlotId } from '../types'
+import { buildIndustrialCadMaterial } from '../utils/industrialMaterials'
+import { HumanoidPlaceholder, WheeledPlaceholder } from './PlaceholderRobots'
+import { HeadMaskSystem } from './HeadMaskSystem'
+import { StarlightVfx } from './StarlightVfx'
+import { WheeledEyeTransferVfx } from './WheeledEyeTransferVfx'
+
+const DRACO_DECODER_PATH = '/draco/'
+
+interface ErrorBoundaryState {
+  hasError: boolean
+}
+
+class ModelErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { hasError: false }
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidUpdate(prevProps: { children: ReactNode }) {
+    if (prevProps.children !== this.props.children && this.state.hasError) {
+      this.setState({ hasError: false })
+    }
+  }
+
+  render() {
+    if (this.state.hasError) return this.props.fallback
+    return this.props.children
+  }
+}
+
+interface NormalizedGlbProps {
+  slotId: RobotSlotId
+  url: string
+  targetHeight: number
+  config: MaterialConfig
+  lightingMode: LightingMode
+  motion?: MotionState
+  duoShowActive?: boolean
+  syncSignal?: number
+  externalPhaseRef?: MutableRefObject<number>
+  customClip?: THREE.AnimationClip | null
+  headMask?: HeadMaskId
+  headMaskReplay?: number
+  oneShotClips?: string[]
+  onClipFinished?: (clipName: string) => void
+  onClipsLoaded?: (clips: string[]) => void
+  onRootReady?: (root: THREE.Object3D | null) => void
+}
+
+interface SavedTransform {
+  obj: THREE.Object3D
+  pos: THREE.Vector3
+  quat: THREE.Quaternion
+  scale: THREE.Vector3
+}
+
+function buildEnhancedMaterial(
+  orig: THREE.Material,
+  config: MaterialConfig,
+  lightingMode: LightingMode
+): THREE.Material {
+  if (!(orig instanceof THREE.MeshStandardMaterial)) return orig
+
+  const isStudio = lightingMode === 'studio'
+  const envIntensity = isStudio ? 0.62 : 0.95
+  const roughnessMult = THREE.MathUtils.lerp(1.08, 0.58, config.surfaceSheen)
+
+  const mName = orig.name || ''
+  const isCadNamed = mName.startsWith('Mat_')
+
+  // Dedicated handling for multi-material analytical CAD GLBs (4-tier Triplanar industrial PBR)
+  if (isCadNamed) {
+    return buildIndustrialCadMaterial(orig, config, lightingMode)
+  }
+
+  // Textured Blender-refined GLBs
+  if (orig instanceof THREE.MeshPhysicalMaterial) {
+    const mat = orig.clone()
+    if (mat.clearcoatMap) {
+      mat.clearcoat = 1.0
+      mat.clearcoatRoughness = 0.05
+    } else if (config.autoEnhanceGlb) {
+      mat.clearcoat = THREE.MathUtils.lerp(0.0, 0.35, config.surfaceSheen)
+      mat.clearcoatRoughness = THREE.MathUtils.lerp(0.45, 0.18, config.surfaceSheen)
+    }
+
+    if (mat.roughnessMap) {
+      mat.roughness = roughnessMult
+    }
+    mat.envMapIntensity = envIntensity
+
+    if (mat.emissiveMap) {
+      mat.emissive.set('#ffffff')
+      mat.emissiveIntensity = config.emissiveBoost
+      mat.toneMapped = false
+    } else if (mat.emissiveIntensity > 0.1) {
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, config.emissiveBoost * 0.85)
+      mat.toneMapped = false
+    }
+    return mat
+  }
+
+  if (!config.autoEnhanceGlb && !orig.emissiveMap) return orig
+
+  const phys = new THREE.MeshPhysicalMaterial({
+    color: orig.color.clone(),
+    map: orig.map,
+    normalMap: orig.normalMap,
+    normalScale: orig.normalScale.clone(),
+    roughnessMap: orig.roughnessMap,
+    metalnessMap: orig.metalnessMap,
+    aoMap: orig.aoMap,
+    aoMapIntensity: orig.aoMapIntensity,
+    emissive: orig.emissiveMap ? new THREE.Color('#ffffff') : orig.emissive.clone(),
+    emissiveMap: orig.emissiveMap,
+    emissiveIntensity: orig.emissiveMap ? config.emissiveBoost : orig.emissiveIntensity,
+    roughness: orig.roughnessMap
+      ? roughnessMult
+      : THREE.MathUtils.lerp(0.48, 0.28, config.surfaceSheen),
+    metalness: orig.metalness,
+    clearcoat: THREE.MathUtils.lerp(0.0, 0.25, config.surfaceSheen),
+    clearcoatRoughness: THREE.MathUtils.lerp(0.42, 0.22, config.surfaceSheen),
+    envMapIntensity: envIntensity,
+  })
+  if (orig.emissiveMap) {
+    phys.toneMapped = false
+  }
+  return phys
+}
+
+function NormalizedGlb({
+  slotId,
+  url,
+  targetHeight,
+  config,
+  lightingMode,
+  motion,
+  duoShowActive = false,
+  syncSignal = 0,
+  externalPhaseRef,
+  customClip,
+  headMask = 'default',
+  headMaskReplay = 0,
+  oneShotClips,
+  onClipFinished,
+  onClipsLoaded,
+  onRootReady,
+}: NormalizedGlbProps) {
+  const { scene, animations } = useGLTF(url, DRACO_DECODER_PATH)
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null)
+  const activeActionRef = useRef<THREE.AnimationAction | null>(null)
+  const localPhaseRef = useRef<number>(0)
+  const phaseRef = externalPhaseRef ?? localPhaseRef
+
+  // 1. Clone hierarchy & normalize scale/grounding ONCE per GLB source (never resets animations!)
+  const { normalized, restPose, origMaterials } = useMemo(() => {
+    const clone = skeletonClone(scene)
+    const savedMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
+
+    clone.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh
+        mesh.castShadow = false
+        mesh.receiveShadow = false
+        savedMaterials.set(mesh, mesh.material)
+      }
+    })
+
+    // Normalize scale & ground placement flush on y = 0
+    const box = new THREE.Box3().setFromObject(clone)
+    const size = new THREE.Vector3()
+    box.getSize(size)
+
+    const maxAxis = Math.max(size.y, 0.001)
+    const scale = targetHeight / maxAxis
+    clone.scale.setScalar(scale)
+
+    const scaledBox = new THREE.Box3().setFromObject(clone)
+    const scaledCenter = new THREE.Vector3()
+    scaledBox.getCenter(scaledCenter)
+
+    clone.position.x -= scaledCenter.x
+    clone.position.z -= scaledCenter.z
+    clone.position.y -= scaledBox.min.y
+
+    const poseSnapshot: SavedTransform[] = []
+    clone.traverse((obj) => {
+      poseSnapshot.push({
+        obj,
+        pos: obj.position.clone(),
+        quat: obj.quaternion.clone(),
+        scale: obj.scale.clone(),
+      })
+    })
+
+    return { normalized: clone, restPose: poseSnapshot, origMaterials: savedMaterials }
+  }, [scene, targetHeight])
+
+  // Expose normalized root for external BVH/GLB mocap retargeting
+  useEffect(() => {
+    onRootReady?.(normalized)
+    return () => onRootReady?.(null)
+  }, [normalized, onRootReady])
+
+  // Report embedded animation clip names
+  useEffect(() => {
+    if (onClipsLoaded) {
+      onClipsLoaded(animations.map((a) => a.name))
+    }
+  }, [animations, onClipsLoaded])
+
+  // 2. Apply PBR material enhancements in place without touching hierarchy or animation state
+  useEffect(() => {
+    const createdMats: THREE.Material[] = []
+    origMaterials.forEach((origMat, mesh) => {
+      // Let HeadMaskSystem own ALL 5 sculpted 3D head sets on the humanoid robot
+      if (
+        slotId === 'humanoid' &&
+        (mesh.name.startsWith('Head_') ||
+          mesh.name.startsWith('HeadSpider_') ||
+          mesh.name.startsWith('HeadMiles_') ||
+          mesh.name.startsWith('HeadGwen_') ||
+          mesh.name.startsWith('HeadIron_'))
+      ) {
+        return
+      }
+      if (Array.isArray(origMat)) {
+        const nextArr = origMat.map((m) => {
+          const next = buildEnhancedMaterial(m, config, lightingMode)
+          if (next !== m) createdMats.push(next)
+          return next
+        })
+        mesh.material = nextArr
+      } else if (origMat) {
+        const next = buildEnhancedMaterial(origMat, config, lightingMode)
+        if (next !== origMat) createdMats.push(next)
+        mesh.material = next
+      }
+    })
+    return () => {
+      for (const m of createdMats) {
+        m.dispose()
+      }
+    }
+  }, [
+    slotId,
+    origMaterials,
+    lightingMode,
+    config.autoEnhanceGlb,
+    config.surfaceSheen,
+    config.emissiveBoost,
+  ])
+
+  // 3. Manage AnimationMixer lifecycle
+  useEffect(() => {
+    const mixer = new THREE.AnimationMixer(normalized)
+    mixerRef.current = mixer
+    activeActionRef.current = null
+    return () => {
+      mixer.stopAllAction()
+      mixer.uncacheRoot(normalized)
+      mixerRef.current = null
+      activeActionRef.current = null
+    }
+  }, [normalized])
+
+  // 4. Smoothly cross-fade between built-in clips, custom mocap clip, or clean Rest pose
+  useEffect(() => {
+    const mixer = mixerRef.current
+    if (!mixer || !motion) return
+
+    const targetClip =
+      motion.activeClip && customClip && motion.activeClip === customClip.name
+        ? customClip
+        : motion.activeClip
+          ? animations.find((a) => a.name === motion.activeClip) ?? null
+          : null
+
+    if (!targetClip) {
+      mixer.stopAllAction()
+      activeActionRef.current = null
+      for (const item of restPose) {
+        item.obj.position.copy(item.pos)
+        item.obj.quaternion.copy(item.quat)
+        item.obj.scale.copy(item.scale)
+      }
+      return
+    }
+
+    const isOneShot = Boolean(oneShotClips?.includes(targetClip.name))
+    const nextAction = mixer.clipAction(targetClip)
+    if (isOneShot) {
+      nextAction.setLoop(THREE.LoopOnce, 1)
+      nextAction.clampWhenFinished = true
+    } else {
+      nextAction.setLoop(THREE.LoopRepeat, Infinity)
+      nextAction.clampWhenFinished = false
+    }
+    nextAction.enabled = true
+
+    const prevAction = activeActionRef.current
+    if (prevAction === nextAction && syncSignal === 0) {
+      nextAction.paused = !motion.isPlaying
+      return
+    }
+
+    nextAction.reset()
+    nextAction.setEffectiveWeight(1)
+    nextAction.setEffectiveTimeScale(1)
+    nextAction.play()
+
+    if (prevAction && prevAction !== nextAction && !duoShowActive) {
+      prevAction.crossFadeTo(nextAction, isOneShot ? 0.18 : 0.28, false)
+    } else if (prevAction && prevAction !== nextAction) {
+      prevAction.stop()
+    }
+    // Evaluate initial frame immediately even if paused
+    mixer.update(0)
+    phaseRef.current = 0
+    nextAction.paused = !motion.isPlaying
+    activeActionRef.current = nextAction
+
+    if (isOneShot && onClipFinished) {
+      const finishedName = targetClip.name
+      const handleFinished = (e: { action: THREE.AnimationAction }) => {
+        if (e.action === nextAction) {
+          onClipFinished(finishedName)
+        }
+      }
+      mixer.addEventListener('finished', handleFinished)
+      return () => {
+        mixer.removeEventListener('finished', handleFinished)
+      }
+    }
+  }, [
+    animations,
+    customClip,
+    duoShowActive,
+    motion?.activeClip,
+    motion?.isPlaying,
+    onClipFinished,
+    oneShotClips,
+    phaseRef,
+    restPose,
+    syncSignal,
+  ])
+
+  useFrame((_, delta) => {
+    const mixer = mixerRef.current
+    const act = activeActionRef.current
+    if (mixer && motion?.activeClip && motion.isPlaying) {
+      mixer.update(Math.min(delta, 0.05) * motion.speed)
+    }
+    if (act) {
+      const dur = act.getClip().duration
+      if (dur > 0.001) {
+        phaseRef.current = ((act.time % dur) + dur) % dur / dur
+      }
+    } else {
+      phaseRef.current = 0
+    }
+  })
+
+  return (
+    <>
+      <primitive object={normalized} />
+      {slotId === 'humanoid' && (
+        <HeadMaskSystem
+          humanoidRoot={normalized}
+          activeMask={headMask}
+          replaySignal={headMaskReplay}
+          config={config}
+          lightingMode={lightingMode}
+        />
+      )}
+      {slotId === 'humanoid' && !duoShowActive && (
+        <StarlightVfx
+          targetRoot={normalized}
+          activeClip={motion?.activeClip ?? null}
+          phaseRef={phaseRef}
+          enabled={Boolean(motion?.vfxEnabled)}
+          lightingMode={lightingMode}
+        />
+      )}
+      {slotId === 'wheeled' && (
+        <WheeledEyeTransferVfx
+          wheeledRoot={normalized}
+          activeClip={motion?.activeClip ?? null}
+          phaseRef={phaseRef}
+          emissiveBoost={config.emissiveBoost}
+        />
+      )}
+    </>
+  )
+}
+
+interface RobotSlotProps {
+  slotId: RobotSlotId
+  position: [number, number, number]
+  rotationY?: number
+  modelUrl: string | null
+  config: MaterialConfig
+  lightingMode: LightingMode
+  motion?: MotionState
+  duoShowActive?: boolean
+  syncSignal?: number
+  externalPhaseRef?: MutableRefObject<number>
+  customClip?: THREE.AnimationClip | null
+  headMask?: HeadMaskId
+  headMaskReplay?: number
+  oneShotClips?: string[]
+  onClipFinished?: (clipName: string) => void
+  onClipsLoaded?: (clips: string[]) => void
+  onRootReady?: (root: THREE.Object3D | null) => void
+}
+
+export function RobotSlot({
+  slotId,
+  position,
+  rotationY = 0,
+  modelUrl,
+  config,
+  lightingMode,
+  motion,
+  duoShowActive,
+  syncSignal,
+  externalPhaseRef,
+  customClip,
+  headMask,
+  headMaskReplay,
+  oneShotClips,
+  onClipFinished,
+  onClipsLoaded,
+  onRootReady,
+}: RobotSlotProps) {
+  const targetHeight = slotId === 'humanoid' ? 1.76 : 1.66
+  const fallback =
+    slotId === 'humanoid' ? (
+      <HumanoidPlaceholder config={config} />
+    ) : (
+      <WheeledPlaceholder config={config} />
+    )
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {modelUrl ? (
+        <ModelErrorBoundary fallback={fallback}>
+          <Suspense fallback={fallback}>
+            <NormalizedGlb
+              slotId={slotId}
+              url={modelUrl}
+              targetHeight={targetHeight}
+              config={config}
+              lightingMode={lightingMode}
+              motion={motion}
+              duoShowActive={duoShowActive}
+              syncSignal={syncSignal}
+              externalPhaseRef={externalPhaseRef}
+              customClip={customClip}
+              headMask={headMask}
+              headMaskReplay={headMaskReplay}
+              oneShotClips={oneShotClips}
+              onClipFinished={onClipFinished}
+              onClipsLoaded={onClipsLoaded}
+              onRootReady={onRootReady}
+            />
+          </Suspense>
+        </ModelErrorBoundary>
+      ) : (
+        fallback
+      )}
+    </group>
+  )
+}
