@@ -374,7 +374,7 @@ export function HudControls({
                 />
                 <span className="mask-item-meta">
                   <span className="mask-item-title">四足机器狗形态</span>
-                  <span className="mask-item-sub">前机械爪 + 后双轮 · 狗头双目</span>
+                  <span className="mask-item-sub">前爪后双轮 · 狗头双目</span>
                 </span>
                 {wheeledForm === 'dog' && (
                   <span className="mask-active-tag">

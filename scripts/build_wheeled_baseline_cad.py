@@ -395,7 +395,7 @@ def build_torso_and_pod(mats):
 
     visor = create_conformed_insert(
         torso, "Torso_VisorGlass", mats["Mat_VisorGlass"],
-        visor_fn, front_offset=0.0024, back_depth=0.0040, n_seg=64, rings=5, axis_mode="front"
+        visor_fn, front_offset=0.0038, back_depth=0.0042, n_seg=80, rings=5, axis_mode="front"
     )
     bpy.context.view_layer.update()
 
@@ -508,13 +508,13 @@ def build_arms(mats):
             bevel_seg=3,
             rot_euler=(-0.18, -sgn * 0.15, 0.0),
         )
-        # Option B: Sleek sculpted mechanical front paw (compact upright, flat rubber pad grounded in dog mode!)
+        # Option B: Sleek sculpted mechanical front paw (tucked firmly onto forearm tip, flat rubber pad grounded!)
         px, py, pz = sgn * p_wr.x, p_wr.y, p_wr.z
-        add_cylinder(f"Hand_PawTrim_{side}", (px, py - 0.002, pz - 0.004), 0.029, 0.012, (0.0, -0.18, -1.0), mats["Mat_TitaniumCap"], segs=28, bevel_w=0.0018)
+        add_cylinder(f"Hand_PawTrim_{side}", (px, py - 0.001, pz + 0.002), 0.031, 0.016, (0.0, -0.18, -1.0), mats["Mat_TitaniumCap"], segs=28, bevel_w=0.0020)
         add_rounded_box(
             f"Hand_PawCore_{side}",
-            (px, py - 0.008, pz - 0.024),
-            (0.036, 0.042, 0.026),
+            (px, py - 0.007, pz - 0.016),
+            (0.037, 0.043, 0.028),
             mats["Mat_AnodizedGunmetal"],
             bevel_w=0.016,
             bevel_seg=4,
@@ -522,7 +522,7 @@ def build_arms(mats):
         )
         add_rounded_box(
             f"Hand_PawPad_{side}",
-            (px, py - 0.014, pz - 0.044),
+            (px, py - 0.013, pz - 0.037),
             (0.034, 0.038, 0.011),
             mats["Mat_MatteRubber"],
             bevel_w=0.006,
@@ -532,8 +532,8 @@ def build_arms(mats):
         for ti, tx_off in enumerate((-0.019, 0.0, 0.019)):
             add_rounded_box(
                 f"Hand_PawToe_{side}_{ti}",
-                (px + tx_off, py - 0.042, pz - 0.038),
-                (0.0085, 0.014, 0.011),
+                (px + tx_off, py - 0.041, pz - 0.031),
+                (0.0088, 0.014, 0.011),
                 mats["Mat_AnodizedGunmetal"],
                 bevel_w=0.005,
                 bevel_seg=2,
@@ -1041,7 +1041,7 @@ def _pose_duo_show(arm_obj, u):
 DOG_STANCE = {
     "hips_rx": 22.0,
     "torso_rx": 63.0,
-    "head_rx": -84.0,
+    "head_rx": -89.0,
     "hip_rx": 42.0,
     "knee_rx": -64.0,
     "arm_rx": 68.0,
@@ -1213,8 +1213,8 @@ def _pose_dog_trot(arm_obj, u):
         knee_extra=-7.5 * bounce,
         arm_l_extra=(12.0 * stride_l + 6.0 * lift_l, 0.0, 0.0),
         arm_r_extra=(12.0 * stride_r + 6.0 * lift_r, 0.0, 0.0),
-        fa_l_extra=24.0 * lift_l,
-        fa_r_extra=24.0 * lift_r,
+        fa_l_extra=16.0 * lift_l,
+        fa_r_extra=16.0 * lift_r,
         wheel_spin_l=wheel_spin,
         wheel_spin_r=wheel_spin,
     )
@@ -1471,7 +1471,7 @@ def render_and_verify(arm_obj):
     floor.data.materials.append(fmat)
 
     poses = [
-        ("Rest_3q", lambda a, u: (0.0, 0.0), 0.0, (2.05, -2.55, 1.05), Vector((0.0, 0.0, 0.84))),
+        ("Rest_3q", lambda a, u: (set_blink(a, 0.0) or (0.0, 0.0)), 0.0, (2.05, -2.55, 1.05), Vector((0.0, 0.0, 0.84))),
         ("SpinDrift", _pose_spin_drift, 0.38, (2.05, -2.55, 1.05), Vector((0.0, 0.0, 0.82))),
         ("OrbToss", _pose_orb_toss, 0.62, (-1.45, -2.55, 1.15), Vector((0.0, 0.0, 0.96))),
         ("WaveSmile", _pose_wave_smile, 0.45, (1.55, -2.65, 1.18), Vector((0.0, 0.0, 0.98))),
