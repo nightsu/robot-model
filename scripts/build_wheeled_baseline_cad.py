@@ -886,39 +886,60 @@ def _pose_spin_drift(arm_obj, u):
 
 
 def _pose_orb_toss(arm_obj, u):
-    # Pivot left toward 奇仔 (-X), cup both arms charging starlight orb, toss playfully along parabolic arc!
-    if u < 0.20:
-        env = _smoothstep(u / 0.20)
+    # Pivot left toward 奇仔 (-X), cup both arms & wrists with coil anticipation, toss orb along parabolic arc!
+    if u < 0.18:
+        env = _smoothstep(u / 0.18)
         toss = 0.0
-    elif u < 0.55:
+    elif u < 0.50:
         env = 1.0
         toss = 0.0
-    elif u < 0.72:
+    elif u < 0.68:
         env = 1.0
-        toss = _smoothstep((u - 0.55) / 0.17)
+        toss = _smoothstep((u - 0.50) / 0.18)
     elif u < 0.84:
         env = 1.0
-        toss = 1.0 - 0.15 * _smoothstep((u - 0.72) / 0.12)
+        toss = 1.0 - 0.12 * _smoothstep((u - 0.68) / 0.16)
     else:
         env = _smoothstep((1.0 - u) / 0.16)
-        toss = 0.85 * env
+        toss = 0.88 * env
 
+    coil = math.sin(math.pi * max(0.0, min(1.0, (u - 0.32) / 0.20))) * env * (1.0 - toss)
     charge_bob = math.sin(2.0 * math.pi * 2.5 * u) * (1.0 - toss) * env
+    cup = (1.0 - toss) * env
+
     # Turn toward 奇仔 on -X side (ry < 0 turns front -Y toward -X!)
-    set_rot(arm_obj, "Hips", rx=(4.0 - 2.0 * toss) * env, ry=-26.0 * env)
-    set_rot(arm_obj, "Torso", rx=(8.0 - 12.0 * toss + 2.0 * charge_bob) * env, ry=-18.0 * env)
-    set_rot(arm_obj, "HeadPod", rx=(8.0 - 18.0 * toss) * env, ry=-10.0 * env)
-    set_blink(arm_obj, 0.25 * math.exp(-((u - 0.62) / 0.08) ** 2))
+    set_rot(arm_obj, "Hips", rx=(4.0 + 5.0 * coil - 3.0 * toss) * env, ry=-26.0 * env)
+    set_rot(arm_obj, "Torso", rx=(8.0 + 6.0 * coil - 16.0 * toss + 2.0 * charge_bob) * env, ry=-18.0 * env)
+    # Tilt down to watch charging orb, then lift head tracking high parabolic release arc
+    set_rot(arm_obj, "HeadPod", rx=(10.0 + 4.0 * coil - 28.0 * toss) * env, ry=-10.0 * env)
+    set_blink(arm_obj, 0.72 * math.exp(-((u - 0.64) / 0.055) ** 2))
 
-    # Both arms cup forward charging orb, then swing playfully UP tossing it toward 奇仔!
-    set_rot(arm_obj, "LeftArm", rx=(38.0 + 36.0 * toss) * env, ry=0.0, rz=(16.0 - 22.0 * (1.0 - toss)) * env)
-    set_rot(arm_obj, "LeftForeArm", rx=(62.0 - 28.0 * toss) * env)
-    set_rot(arm_obj, "RightArm", rx=(38.0 + 36.0 * toss) * env, ry=0.0, rz=(-16.0 + 22.0 * (1.0 - toss)) * env)
-    set_rot(arm_obj, "RightForeArm", rx=(62.0 - 28.0 * toss) * env)
+    # Cupped arms & wrists cradle the orb inward, then flare open releasing upward
+    set_rot(
+        arm_obj,
+        "LeftArm",
+        rx=(38.0 - 6.0 * coil + 42.0 * toss) * env,
+        ry=-14.0 * cup,
+        rz=(-6.0 * (1.0 - toss) + 22.0 * toss) * env,
+    )
+    set_rot(arm_obj, "LeftForeArm", rx=(64.0 + 8.0 * coil - 34.0 * toss) * env)
+    set_rot(arm_obj, "LeftHand", rx=(-14.0 * (1.0 - toss) + 20.0 * toss) * env, rz=-16.0 * cup)
 
+    set_rot(
+        arm_obj,
+        "RightArm",
+        rx=(38.0 - 6.0 * coil + 42.0 * toss) * env,
+        ry=14.0 * cup,
+        rz=(6.0 * (1.0 - toss) - 22.0 * toss) * env,
+    )
+    set_rot(arm_obj, "RightForeArm", rx=(64.0 + 8.0 * coil - 34.0 * toss) * env)
+    set_rot(arm_obj, "RightHand", rx=(-14.0 * (1.0 - toss) + 20.0 * toss) * env, rz=16.0 * cup)
+
+    # Springy wheel-leg coil & subtle wheel counter-roll on toss push-off
     for side in ("Left", "Right"):
-        set_rot(arm_obj, f"{side}Hip", rx=(14.0 - 10.0 * toss) * env)
-        set_rot(arm_obj, f"{side}Knee", rx=(-24.0 + 18.0 * toss) * env)
+        set_rot(arm_obj, f"{side}Hip", rx=(14.0 + 11.0 * coil - 11.0 * toss) * env)
+        set_rot(arm_obj, f"{side}Knee", rx=(-24.0 - 18.0 * coil + 20.0 * toss) * env)
+        set_rot(arm_obj, f"{side}Wheel", ry=(-16.0 * coil + 24.0 * toss) * env)
     return 0.0, 0.0
 
 

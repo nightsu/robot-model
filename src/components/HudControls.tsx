@@ -15,6 +15,8 @@ import {
   Sun,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import {
@@ -69,6 +71,8 @@ interface HudControlsProps {
   onTogglePlay: () => void
   onSpeedChange: (speed: number) => void
   onToggleVfx: (enabled: boolean) => void
+  bgmPlaying: boolean
+  onToggleBgm: () => void
   onLoadMocapFile: (file: File) => void
   onClearCustomClip: () => void
   headMask: HeadMaskId
@@ -114,6 +118,8 @@ export function HudControls({
   onTogglePlay,
   onSpeedChange,
   onToggleVfx,
+  bgmPlaying,
+  onToggleBgm,
   onLoadMocapFile,
   onClearCustomClip,
   headMask,
@@ -231,6 +237,27 @@ export function HudControls({
             >
               {stageRoam ? <Compass size={14} aria-hidden="true" /> : <MapPin size={14} aria-hidden="true" />}
               <span className="toolbar-label">{stageRoam ? '舞台走位' : '原地检视'}</span>
+            </button>
+
+            <span className="dock-divider" aria-hidden="true" />
+
+            <button
+              type="button"
+              data-bgm-toggle="true"
+              className={`hud-btn hud-btn-sm bgm-btn ${bgmPlaying ? 'active' : ''}`}
+              aria-pressed={bgmPlaying}
+              onClick={onToggleBgm}
+              title={bgmPlaying ? '关闭科技空间背景乐' : '开启科技空间背景乐'}
+            >
+              {bgmPlaying ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+              <span className="toolbar-label">空间乐</span>
+              {bgmPlaying && (
+                <span className="bgm-eq" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              )}
             </button>
 
             <span className="dock-divider" aria-hidden="true" />

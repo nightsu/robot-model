@@ -9,6 +9,7 @@ import { HumanoidPlaceholder, WheeledPlaceholder } from './PlaceholderRobots'
 import { HeadMaskSystem } from './HeadMaskSystem'
 import { StarlightVfx } from './StarlightVfx'
 import { WheeledEyeTransferVfx } from './WheeledEyeTransferVfx'
+import { WheeledStarlightVfx } from './WheeledStarlightVfx'
 
 const DRACO_DECODER_PATH = '/draco/'
 
@@ -399,6 +400,15 @@ function NormalizedGlb({
           activeClip={motion?.activeClip ?? null}
           phaseRef={phaseRef}
           emissiveBoost={config.emissiveBoost}
+        />
+      )}
+      {slotId === 'wheeled' && !duoShowActive && (
+        <WheeledStarlightVfx
+          wheeledRoot={normalized}
+          activeClip={motion?.activeClip ?? null}
+          phaseRef={phaseRef}
+          enabled={Boolean(motion?.vfxEnabled)}
+          lightingMode={lightingMode}
         />
       )}
     </>

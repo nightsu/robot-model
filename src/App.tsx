@@ -8,6 +8,7 @@ import { getColorLuminance, LightingRig } from './components/LightingRig'
 import { RobotSlot } from './components/RobotSlot'
 import { StageFloor } from './components/StageFloor'
 import { loadMocapFile } from './utils/mocapRetarget'
+import { SpatialBgmEngine } from './utils/spatialBgm'
 import type {
   ActiveRoleTab,
   CameraPreset,
@@ -46,6 +47,9 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false)
   const [headMask, setHeadMask] = useState<HeadMaskId>('default')
   const [headMaskReplay, setHeadMaskReplay] = useState(0)
+  const [bgmEnabled, setBgmEnabled] = useState(true)
+  const [bgmPlaying, setBgmPlaying] = useState(false)
+  const bgmEngineRef = useRef<SpatialBgmEngine | null>(null)
 
   const handleSelectHeadMask = useCallback((nextMask: HeadMaskId) => {
     setHeadMask((prev) => {
@@ -260,6 +264,58 @@ export default function App() {
     }))
   }, [availableClips])
 
+  // Initialize procedural sci-fi spatial BGM engine (StrictMode-safe)
+  useEffect(() => {
+    const engine = new SpatialBgmEngine()
+    bgmEngineRef.current = engine
+    return () => {
+      engine.dispose()
+      bgmEngineRef.current = null
+    }
+  }, [])
+
+  // Adapt BGM filter & shimmer mood to lighting preset and DuoShow state
+  useEffect(() => {
+    bgmEngineRef.current?.setSceneMood(lightingMode, duoShowActive)
+  }, [lightingMode, duoShowActive])
+
+  // Unlock Web Audio playback on first user interaction when BGM is enabled
+  useEffect(() => {
+    if (!bgmEnabled || bgmPlaying) return
+
+    const unlock = (event: Event) => {
+      const target = event.target as Element | null
+      if (target?.closest('[data-bgm-toggle]')) return
+      const engine = bgmEngineRef.current
+      if (!engine) return
+      void engine.start().then((ok) => {
+        if (ok) setBgmPlaying(true)
+      })
+    }
+
+    window.addEventListener('pointerdown', unlock, { passive: true })
+    window.addEventListener('keydown', unlock, { passive: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
+  }, [bgmEnabled, bgmPlaying])
+
+  const handleToggleBgm = useCallback(async () => {
+    const engine = bgmEngineRef.current
+    if (!engine) return
+    if (!bgmPlaying) {
+      setBgmEnabled(true)
+      const ok = await engine.start()
+      engine.setMuted(false)
+      setBgmPlaying(ok)
+    } else {
+      setBgmEnabled(false)
+      engine.setMuted(true)
+      setBgmPlaying(false)
+    }
+  }, [bgmPlaying])
+
   // Keep <meta name="color-scheme"> synchronized with lighting mode & studio backdrop contrast
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
@@ -436,7 +492,7 @@ export default function App() {
               isPlaying: motion.isPlaying,
               speed: motion.speed,
               customClipName: null,
-              vfxEnabled: false,
+              vfxEnabled: motion.vfxEnabled,
             }}
             duoShowActive={duoShowActive}
             syncSignal={syncSignal}
@@ -535,6 +591,8 @@ export default function App() {
         }
         onSpeedChange={(speed) => setMotion((prev) => ({ ...prev, speed }))}
         onToggleVfx={(vfxEnabled) => setMotion((prev) => ({ ...prev, vfxEnabled }))}
+        bgmPlaying={bgmPlaying}
+        onToggleBgm={handleToggleBgm}
         onLoadMocapFile={handleLoadMocapFile}
         onClearCustomClip={handleClearCustomClip}
         headMask={headMask}
