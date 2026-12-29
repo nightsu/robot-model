@@ -159,6 +159,7 @@ function NormalizedGlb({
   const { scene, animations } = useGLTF(url, DRACO_DECODER_PATH)
   const mixerRef = useRef<THREE.AnimationMixer | null>(null)
   const activeActionRef = useRef<THREE.AnimationAction | null>(null)
+  const lastSyncSignalRef = useRef<number>(syncSignal)
   const localPhaseRef = useRef<number>(0)
   const phaseRef = externalPhaseRef ?? localPhaseRef
 
@@ -309,7 +310,9 @@ function NormalizedGlb({
     nextAction.enabled = true
 
     const prevAction = activeActionRef.current
-    if (prevAction === nextAction && syncSignal === 0) {
+    const syncChanged = syncSignal !== lastSyncSignalRef.current
+    lastSyncSignalRef.current = syncSignal
+    if (prevAction === nextAction && !syncChanged) {
       nextAction.paused = !motion.isPlaying
       return
     }
@@ -319,10 +322,8 @@ function NormalizedGlb({
     nextAction.setEffectiveTimeScale(1)
     nextAction.play()
 
-    if (prevAction && prevAction !== nextAction && !duoShowActive) {
-      prevAction.crossFadeTo(nextAction, isOneShot ? 0.18 : 0.28, false)
-    } else if (prevAction && prevAction !== nextAction) {
-      prevAction.stop()
+    if (prevAction && prevAction !== nextAction) {
+      prevAction.crossFadeTo(nextAction, duoShowActive ? 0.32 : isOneShot ? 0.18 : 0.28, false)
     }
     // Evaluate initial frame immediately even if paused
     mixer.update(0)
@@ -414,6 +415,8 @@ interface RobotSlotProps {
   motion?: MotionState
   duoShowActive?: boolean
   syncSignal?: number
+  stageRoam?: boolean
+  livePosRef?: MutableRefObject<THREE.Vector3>
   externalPhaseRef?: MutableRefObject<number>
   customClip?: THREE.AnimationClip | null
   headMask?: HeadMaskId
@@ -424,6 +427,12 @@ interface RobotSlotProps {
   onRootReady?: (root: THREE.Object3D | null) => void
 }
 
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI
+  if (diff < -Math.PI) diff += Math.PI * 2
+  return diff
+}
+
 export function RobotSlot({
   slotId,
   position,
@@ -432,8 +441,10 @@ export function RobotSlot({
   config,
   lightingMode,
   motion,
-  duoShowActive,
+  duoShowActive = false,
   syncSignal,
+  stageRoam = true,
+  livePosRef,
   externalPhaseRef,
   customClip,
   headMask,
@@ -443,6 +454,154 @@ export function RobotSlot({
   onClipsLoaded,
   onRootReady,
 }: RobotSlotProps) {
+  const slotGroupRef = useRef<THREE.Group>(null)
+  const internalPhaseRef = useRef<number>(0)
+  const phaseRef = externalPhaseRef ?? internalPhaseRef
+
+  const locoRef = useRef({
+    x: position[0],
+    z: position[2],
+    yaw: rotationY,
+    bank: 0,
+    ovalPsi: 0,
+    wasRoam: false,
+  })
+
+  useEffect(() => {
+    if (slotGroupRef.current) {
+      slotGroupRef.current.rotation.order = 'YXZ'
+    }
+  }, [])
+
+  useFrame((_, rawDelta) => {
+    const group = slotGroupRef.current
+    if (!group) return
+    const dt = Math.min(rawDelta, 0.05)
+    const loco = locoRef.current
+    const clip = motion?.activeClip ?? null
+    const isPlaying = Boolean(motion?.isPlaying)
+    const speedMult = motion?.speed ?? 1
+    const homeX = position[0]
+    const homeZ = position[2]
+
+    // Non-overlapping left/right oval patrol lanes inside the 2.72m stage ring
+    const cx = slotId === 'humanoid' ? -1.14 : 1.14
+    const cz = 0.04
+    const rx = 0.54
+    const rz = 1.02
+    const dirSign = slotId === 'humanoid' ? 1 : -1
+
+    const isOvalRoam =
+      stageRoam &&
+      !duoShowActive &&
+      ((slotId === 'humanoid' && (clip === 'Walk' || clip === 'Run' || clip === 'HeroLeap')) ||
+        (slotId === 'wheeled' && clip === 'DogTrot'))
+
+    if (duoShowActive || !stageRoam) {
+      const step = 1 - Math.exp(-dt * 6.5)
+      loco.x += (homeX - loco.x) * step
+      loco.z += (homeZ - loco.z) * step
+      loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
+      loco.bank += (0 - loco.bank) * step
+      loco.wasRoam = false
+    } else if (isOvalRoam) {
+      if (!loco.wasRoam) {
+        const dx = (loco.x - cx) * dirSign
+        const dz = loco.z - cz
+        loco.ovalPsi = Math.atan2(dz / rz, dx / rx)
+        loco.wasRoam = true
+      }
+
+      const u = phaseRef.current
+      let linearSpeed = 0
+      let maxBank = 0.03
+      if (clip === 'Walk') {
+        linearSpeed = 0.86 * speedMult
+        maxBank = 0.025
+      } else if (clip === 'Run') {
+        linearSpeed = 1.82 * speedMult
+        maxBank = 0.065
+      } else if (clip === 'DogTrot') {
+        linearSpeed = 0.96 * speedMult
+        maxBank = 0.045
+      } else if (clip === 'HeroLeap') {
+        // Only propel forward during airborne window [0.50, 0.70] so crouch/land never slide!
+        if (u >= 0.50 && u <= 0.70) {
+          linearSpeed = 2.6 * Math.sin(Math.PI * ((u - 0.50) / 0.20)) * speedMult
+          maxBank = 0.03
+        }
+      }
+
+      const arcDeriv = Math.hypot(rx * Math.sin(loco.ovalPsi), rz * Math.cos(loco.ovalPsi))
+      if (isPlaying && linearSpeed > 0.001) {
+        loco.ovalPsi += (linearSpeed * dt) / Math.max(arcDeriv, 0.1)
+      }
+
+      const tx = cx + dirSign * rx * Math.cos(loco.ovalPsi)
+      const tz = cz + rz * Math.sin(loco.ovalPsi)
+      const dtx = -dirSign * rx * Math.sin(loco.ovalPsi)
+      const dtz = rz * Math.cos(loco.ovalPsi)
+      const targetYaw = Math.atan2(dtx, dtz)
+
+      const posStep = 1 - Math.exp(-dt * (clip === 'HeroLeap' ? 7.5 : 5.5))
+      const yawStep = 1 - Math.exp(-dt * 7.5)
+      if (isPlaying || clip !== 'HeroLeap') {
+        loco.x += (tx - loco.x) * posStep
+        loco.z += (tz - loco.z) * posStep
+      }
+      const yawDiff = shortestAngleDiff(loco.yaw, targetYaw)
+      loco.yaw += yawDiff * yawStep
+
+      const targetBank =
+        isPlaying && linearSpeed > 0.05
+          ? THREE.MathUtils.clamp(-yawDiff * 0.28, -maxBank, maxBank)
+          : 0
+      loco.bank += (targetBank - loco.bank) * (1 - Math.exp(-dt * 6.0))
+    } else if (slotId === 'wheeled' && clip === 'SpinDrift') {
+      loco.wasRoam = false
+      const u = phaseRef.current
+      let targetX = homeX
+      let targetZ = homeZ
+      let targetBank = 0
+      if (u >= 0.16 && u <= 0.82) {
+        const p = (u - 0.16) / 0.66
+        const env = Math.sin(Math.PI * p)
+        targetX = homeX - 0.38 * env * Math.sin(2 * Math.PI * p)
+        targetZ = homeZ + 0.34 * env * (1 - Math.cos(2 * Math.PI * p)) * 0.5
+        targetBank = 0.055 * env * Math.cos(2 * Math.PI * p)
+      }
+      const step = 1 - Math.exp(-dt * 7.0)
+      loco.x += (targetX - loco.x) * step
+      loco.z += (targetZ - loco.z) * step
+      loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
+      loco.bank += (targetBank - loco.bank) * step
+    } else if (slotId === 'wheeled' && clip === 'Idle') {
+      loco.wasRoam = false
+      const u = phaseRef.current
+      const sway = 0.024 * Math.sin(u * Math.PI * 2)
+      const targetX = homeX + Math.sin(rotationY) * sway
+      const targetZ = homeZ + Math.cos(rotationY) * sway
+      const step = 1 - Math.exp(-dt * 5.5)
+      loco.x += (targetX - loco.x) * step
+      loco.z += (targetZ - loco.z) * step
+      loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
+      loco.bank += (0 - loco.bank) * step
+    } else {
+      loco.wasRoam = false
+      const step = 1 - Math.exp(-dt * 6.0)
+      loco.x += (homeX - loco.x) * step
+      loco.z += (homeZ - loco.z) * step
+      loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
+      loco.bank += (0 - loco.bank) * step
+    }
+
+    group.position.set(loco.x, position[1], loco.z)
+    group.rotation.set(0, loco.yaw, loco.bank)
+    if (livePosRef) {
+      livePosRef.current.set(loco.x, 0, loco.z)
+    }
+  })
+
   const targetHeight = slotId === 'humanoid' ? 1.76 : 1.66
   const fallback =
     slotId === 'humanoid' ? (
@@ -452,7 +611,7 @@ export function RobotSlot({
     )
 
   return (
-    <group position={position} rotation={[0, rotationY, 0]}>
+    <group ref={slotGroupRef} position={position} rotation={[0, rotationY, 0]}>
       {modelUrl ? (
         <ModelErrorBoundary fallback={fallback}>
           <Suspense fallback={fallback}>
@@ -465,7 +624,7 @@ export function RobotSlot({
               motion={motion}
               duoShowActive={duoShowActive}
               syncSignal={syncSignal}
-              externalPhaseRef={externalPhaseRef}
+              externalPhaseRef={phaseRef}
               customClip={customClip}
               headMask={headMask}
               headMaskReplay={headMaskReplay}

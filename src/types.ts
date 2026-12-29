@@ -2,6 +2,8 @@ export type LightingMode = 'cyber' | 'studio'
 
 export type CameraPreset = 'both' | 'humanoid' | 'wheeled'
 
+export type ActiveRoleTab = 'duo' | 'humanoid' | 'wheeled'
+
 export type RobotSlotId = 'humanoid' | 'wheeled'
 
 export interface StudioBackdropPreset {
@@ -11,11 +13,11 @@ export interface StudioBackdropPreset {
 }
 
 export const STUDIO_BACKDROP_PRESETS: StudioBackdropPreset[] = [
-  { id: 'cool-gray', label: '冷灰', color: '#c4cdd8' },
-  { id: 'slate', label: '岩灰', color: '#5c6675' },
+  { id: 'obsidian', label: '曜石黑', color: '#181d26' },
   { id: 'deep-navy', label: '深蓝灰', color: '#243042' },
-  { id: 'warm-sand', label: '暖沙', color: '#cfc8be' },
-  { id: 'pure-white', label: '浅白', color: '#eaedf2' },
+  { id: 'pine-slate', label: '暗松灰', color: '#243331' },
+  { id: 'warm-charcoal', label: '暖炭灰', color: '#383330' },
+  { id: 'slate', label: '岩灰', color: '#4b5563' },
 ]
 
 export interface MaterialConfig {

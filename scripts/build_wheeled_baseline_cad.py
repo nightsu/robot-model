@@ -24,10 +24,10 @@ import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
 
-PROJECT_DIR = "/Users/ethan/Documents/CodeHub/github/robot-model"
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF_PATH = os.path.join(PROJECT_DIR, "assets", "references", "robot_wheeled_turnaround.jpg")
 OUT_PATH = os.path.join(PROJECT_DIR, "public", "models", "robot_wheeled.glb")
-VERIFY_DIR = "/Users/ethan/.gemini/antigravity/brain/a3664bde-1695-4d65-9b87-18c70195fd44/verify_baseline_wheeled"
+VERIFY_DIR = os.environ.get("ROBOT_VERIFY_DIR", os.path.join("/tmp", "verify_baseline_wheeled"))
 
 TARGET_HEIGHT = 1.66
 N_RING = 48
@@ -862,7 +862,7 @@ def _pose_spin_drift(arm_obj, u):
         t = _smoothstep((u - 0.72) / 0.14)
         squat = 1.0 - 0.5 * t
         spin = 360.0
-        lean = -8.0 * (1.0 - t)
+        lean = -8.0 * math.sin(math.pi * t)
         blink = 0.0
     else:
         t = _smoothstep((u - 0.86) / 0.14)
@@ -1553,6 +1553,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-draco", action="store_true")
+    parser.add_argument("--skip-renders", action="store_true")
     args = parser.parse_args(argv)
 
     print("\n========== Building Baseline-Aligned CAD Wheeled Robot ('元仔') ==========")
@@ -1595,10 +1596,11 @@ def main():
     print(f"  [Export] Saved {OUT_PATH} ({size_kb:.1f} KB, draco={not args.no_draco})")
     inspect_glb_animations(OUT_PATH)
 
-    arm_obj.animation_data.use_nla = False
-    arm_obj.animation_data.action = None
-    reset_pose(arm_obj)
-    render_and_verify(arm_obj)
+    if not args.skip_renders:
+        arm_obj.animation_data.use_nla = False
+        arm_obj.animation_data.action = None
+        reset_pose(arm_obj)
+        render_and_verify(arm_obj)
     print("WHEELED_DONE")
 
 

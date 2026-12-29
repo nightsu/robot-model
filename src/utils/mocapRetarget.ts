@@ -158,14 +158,47 @@ function retargetClipToTarget(
         )
       )
     } else if (prop === 'position' && targetNode === targetHips && track instanceof THREE.VectorKeyframeTrack) {
-      // Lock XZ horizontal drift ("In-Place") and scale vertical Y bounce around rest hip height
+      // Scale vertical Y bounce and preserve bounded horizontal XZ motion (max radius 1.4m)
       const values = new Float32Array(track.values.length)
+      const baseX = track.values[0] ?? 0
       const baseY = track.values[1] ?? sourceHipHeight
+      const baseZ = track.values[2] ?? 0
+      const frameCount = Math.max(1, Math.floor(track.values.length / 3))
+      let sumDx = 0
+      let sumDz = 0
+      let maxRawRadius = 0
+
       for (let i = 0; i < track.values.length; i += 3) {
+        const dx = (track.values[i] - baseX) * heightScale
+        const dz = (track.values[i + 2] - baseZ) * heightScale
+        sumDx += dx
+        sumDz += dz
+        const r = Math.hypot(dx, dz)
+        if (r > maxRawRadius) maxRawRadius = r
+      }
+
+      const maxBound = 1.4
+      const shouldCenter = maxRawRadius > maxBound
+      const meanDx = shouldCenter ? sumDx / frameCount : 0
+      const meanDz = shouldCenter ? sumDz / frameCount : 0
+      let maxCenteredRadius = 0
+      if (shouldCenter) {
+        for (let i = 0; i < track.values.length; i += 3) {
+          const dx = (track.values[i] - baseX) * heightScale - meanDx
+          const dz = (track.values[i + 2] - baseZ) * heightScale - meanDz
+          const r = Math.hypot(dx, dz)
+          if (r > maxCenteredRadius) maxCenteredRadius = r
+        }
+      }
+      const xzScale = shouldCenter && maxCenteredRadius > maxBound ? maxBound / maxCenteredRadius : 1
+
+      for (let i = 0; i < track.values.length; i += 3) {
+        const dx = ((track.values[i] - baseX) * heightScale - meanDx) * xzScale
         const dy = (track.values[i + 1] - baseY) * heightScale
-        values[i] = restHipLocalPos.x
+        const dz = ((track.values[i + 2] - baseZ) * heightScale - meanDz) * xzScale
+        values[i] = restHipLocalPos.x + dx
         values[i + 1] = restHipLocalPos.y + dy
-        values[i + 2] = restHipLocalPos.z
+        values[i + 2] = restHipLocalPos.z + dz
       }
       tracks.push(
         new THREE.VectorKeyframeTrack(

@@ -9,6 +9,7 @@ import { RobotSlot } from './components/RobotSlot'
 import { StageFloor } from './components/StageFloor'
 import { loadMocapFile } from './utils/mocapRetarget'
 import type {
+  ActiveRoleTab,
   CameraPreset,
   HeadMaskId,
   LightingMode,
@@ -37,7 +38,9 @@ async function modelExists(url: string): Promise<boolean> {
 
 export default function App() {
   const [lightingMode, setLightingMode] = useState<LightingMode>('cyber')
-  const [studioBg, setStudioBg] = useState<string>('#c4cdd8')
+  const [studioBg, setStudioBg] = useState<string>('#4b5563')
+  const [activeTab, setActiveTab] = useState<ActiveRoleTab>('duo')
+  const [stageRoam, setStageRoam] = useState<boolean>(true)
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('both')
   const [resetSignal, setResetSignal] = useState(0)
   const [panelOpen, setPanelOpen] = useState(false)
@@ -87,6 +90,8 @@ export default function App() {
   const [humanoidRoot, setHumanoidRoot] = useState<THREE.Object3D | null>(null)
   const [wheeledRoot, setWheeledRoot] = useState<THREE.Object3D | null>(null)
   const humanoidRootRef = useRef<THREE.Object3D | null>(null)
+  const humanoidPosRef = useRef<THREE.Vector3>(new THREE.Vector3(-1.05, 0, 0))
+  const wheeledPosRef = useRef<THREE.Vector3>(new THREE.Vector3(1.05, 0, 0))
   const duoPhaseRef = useRef<number>(0)
 
   const handleHumanoidClipsLoaded = useCallback((clips: string[]) => {
@@ -113,7 +118,13 @@ export default function App() {
     setWheeledRoot(root)
   }, [])
 
+  const handleSelectRoleTab = useCallback((tab: ActiveRoleTab) => {
+    setActiveTab(tab)
+    setCameraPreset(tab === 'duo' ? 'both' : tab)
+  }, [])
+
   const handleStartDuoShow = useCallback(() => {
+    setActiveTab('duo')
     setDuoShowActive(true)
     setCameraPreset('both')
     setWheeledForm('biped')
@@ -122,6 +133,51 @@ export default function App() {
     setMotion((prev) => ({ ...prev, activeClip: 'DuoShow', isPlaying: true }))
     setWheeledClip('DuoShow')
     setSyncSignal((n) => n + 1)
+  }, [])
+
+  const handleStopDuoShow = useCallback(() => {
+    setDuoShowActive(false)
+    setWheeledForm('biped')
+    setWheeledTransitioning(false)
+    setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
+    setWheeledClip('Idle')
+  }, [])
+
+  const handleDualIdle = useCallback(() => {
+    setDuoShowActive(false)
+    setWheeledForm('biped')
+    setWheeledTransitioning(false)
+    setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
+    setWheeledClip('Idle')
+  }, [])
+
+  const handleDualPatrol = useCallback(() => {
+    setDuoShowActive(false)
+    setStageRoam(true)
+    setWheeledTransitioning(false)
+    setMotion((prev) => ({
+      ...prev,
+      activeClip: availableClips.includes('Walk') ? 'Walk' : 'Idle',
+      isPlaying: true,
+    }))
+    if (wheeledForm === 'dog' && wheeledAvailableClips.includes('DogTrot')) {
+      setWheeledClip('DogTrot')
+    } else if (wheeledAvailableClips.includes('SpinDrift')) {
+      setWheeledForm('biped')
+      setWheeledClip('SpinDrift')
+    } else {
+      setWheeledClip('Idle')
+    }
+  }, [availableClips, wheeledAvailableClips, wheeledForm])
+
+  const handleHumanoidClipFinished = useCallback((clipName: string) => {
+    if (clipName === 'DuoShow') {
+      setDuoShowActive(false)
+      setWheeledForm('biped')
+      setWheeledTransitioning(false)
+      setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
+      setWheeledClip('Idle')
+    }
   }, [])
 
   const handleSelectWheeledForm = useCallback(
@@ -159,6 +215,12 @@ export default function App() {
       setWheeledClip('DogIdle')
     } else if (clipName === 'ToBiped') {
       setWheeledTransitioning(false)
+      setWheeledClip('Idle')
+    } else if (clipName === 'DuoShow') {
+      setDuoShowActive(false)
+      setWheeledForm('biped')
+      setWheeledTransitioning(false)
+      setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
       setWheeledClip('Idle')
     }
   }, [])
@@ -351,10 +413,14 @@ export default function App() {
             motion={motion}
             duoShowActive={duoShowActive}
             syncSignal={syncSignal}
+            stageRoam={stageRoam}
+            livePosRef={humanoidPosRef}
             externalPhaseRef={duoPhaseRef}
             customClip={customClip}
             headMask={headMask}
             headMaskReplay={headMaskReplay}
+            oneShotClips={['DuoShow']}
+            onClipFinished={handleHumanoidClipFinished}
             onClipsLoaded={handleHumanoidClipsLoaded}
             onRootReady={handleHumanoidRootReady}
           />
@@ -374,7 +440,9 @@ export default function App() {
             }}
             duoShowActive={duoShowActive}
             syncSignal={syncSignal}
-            oneShotClips={['ToDog', 'ToBiped']}
+            stageRoam={stageRoam}
+            livePosRef={wheeledPosRef}
+            oneShotClips={['ToDog', 'ToBiped', 'DuoShow']}
             onClipFinished={handleWheeledClipFinished}
             onClipsLoaded={handleWheeledClipsLoaded}
             onRootReady={handleWheeledRootReady}
@@ -389,12 +457,27 @@ export default function App() {
             lightingMode={lightingMode}
           />
 
-          <StageFloor mode={lightingMode} wetness={materialConfig.wetness} studioBg={studioBg} />
-          <CameraRig preset={cameraPreset} resetSignal={resetSignal} />
+          <StageFloor
+            mode={lightingMode}
+            wetness={materialConfig.wetness}
+            studioBg={studioBg}
+            humanoidPosRef={humanoidPosRef}
+            wheeledPosRef={wheeledPosRef}
+          />
+          <CameraRig
+            preset={cameraPreset}
+            resetSignal={resetSignal}
+            humanoidPosRef={humanoidPosRef}
+            wheeledPosRef={wheeledPosRef}
+          />
         </Canvas>
       </div>
 
       <HudControls
+        activeTab={activeTab}
+        onSelectRoleTab={handleSelectRoleTab}
+        stageRoam={stageRoam}
+        onToggleStageRoam={() => setStageRoam((v) => !v)}
         lightingMode={lightingMode}
         onLightingModeChange={setLightingMode}
         studioBg={studioBg}
@@ -444,6 +527,9 @@ export default function App() {
           }
         }}
         onStartDuoShow={handleStartDuoShow}
+        onStopDuoShow={handleStopDuoShow}
+        onDualIdle={handleDualIdle}
+        onDualPatrol={handleDualPatrol}
         onTogglePlay={() =>
           setMotion((prev) => ({ ...prev, isPlaying: !prev.isPlaying }))
         }

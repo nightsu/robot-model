@@ -21,10 +21,10 @@ import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
 
-PROJECT_DIR = "/Users/ethan/Documents/CodeHub/github/robot-model"
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE_PATH = os.path.join(PROJECT_DIR, "assets", "references", "humanoid_engineering_baseline.jpg")
 OUT_PATH = os.path.join(PROJECT_DIR, "public", "models", "robot_humanoid.glb")
-VERIFY_DIR = "/Users/ethan/.gemini/antigravity/brain/a3664bde-1695-4d65-9b87-18c70195fd44/verify_baseline_humanoid"
+VERIFY_DIR = os.environ.get("ROBOT_VERIFY_DIR", os.path.join("/tmp", "verify_baseline_humanoid"))
 
 TARGET_HEIGHT = 1.76
 N_RING = 48
@@ -2810,10 +2810,10 @@ def _pose_star_gift(arm_obj, u):
 
     # Left arm (+X side) bends STRAIGHT forward toward viewer; hand supinates ry=-90 deg so palm faces UP (+Z)!
     set_bone_rot(arm_obj, "mixamorigLeftShoulder", rz_deg=-4.0 * env)
-    set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=(24.0 + 2.0 * breath) * env, ry_deg=0.0, rz_deg=-4.0 * env)
-    set_bone_rot(arm_obj, "mixamorigLeftForeArm", rx_deg=(66.0 - 2.0 * breath) * env, ry_deg=0.0, rz_deg=0.0)
+    set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=6.0 + (18.0 + 2.0 * breath) * env, ry_deg=0.0, rz_deg=6.0 * (1.0 - env) - 4.0 * env)
+    set_bone_rot(arm_obj, "mixamorigLeftForeArm", rx_deg=18.0 + (48.0 - 2.0 * breath) * env, ry_deg=0.0, rz_deg=0.0)
     set_bone_rot(arm_obj, "mixamorigLeftHand", rx_deg=-6.0 * env, ry_deg=-90.0 * env, rz_deg=0.0)
-    set_hand_curl(arm_obj, "Left", amount_deg=8.0, thumb_deg=4.0)
+    set_hand_curl(arm_obj, "Left", amount_deg=20.0 - 12.0 * env, thumb_deg=12.0 - 8.0 * env)
 
     # Right arm relaxed gently beside hip
     set_bone_rot(arm_obj, "mixamorigRightArm", rx_deg=6.0, rz_deg=-6.0)
@@ -2827,20 +2827,195 @@ def _pose_star_gift(arm_obj, u):
     return 0.0
 
 
+def _pose_duo_act1_leap(arm_obj, lu):
+    # Non-looping Act 1 for DuoShow: upright -> smooth crouch -> hold -> hand lift -> leap -> land -> hold upright!
+    def blend_dict(a, b, t):
+        keys = set(a.keys()) | set(b.keys())
+        return {k: (a.get(k, (0, 0, 0))[0] + (b.get(k, (0, 0, 0))[0] - a.get(k, (0, 0, 0))[0]) * t,
+                    a.get(k, (0, 0, 0))[1] + (b.get(k, (0, 0, 0))[1] - a.get(k, (0, 0, 0))[1]) * t,
+                    a.get(k, (0, 0, 0))[2] + (b.get(k, (0, 0, 0))[2] - a.get(k, (0, 0, 0))[2]) * t)
+                for k in keys}
+
+    crouch = {
+        "mixamorigHips": (30, -14, 0),
+        "mixamorigSpine": (11, 4, 2),
+        "mixamorigSpine1": (11, 5, 2),
+        "mixamorigSpine2": (12, 6, 2),
+        "mixamorigNeck": (-28, -2, -4),
+        "mixamorigHead": (-34, -2, -4),
+        "mixamorigRightUpLeg": (122, 14, -22),
+        "mixamorigRightLeg": (-134, 0, 0),
+        "mixamorigRightFoot": (14, 0, 0),
+        "mixamorigLeftUpLeg": (2, -8, 12),
+        "mixamorigLeftLeg": (-76, 0, 0),
+        "mixamorigLeftFoot": (-14, 0, 0),
+        "mixamorigLeftShoulder": (12, 0, -25),
+        "mixamorigLeftArm": (64, 0, -10),
+        "mixamorigLeftForeArm": (0, 0, 0),
+        "mixamorigLeftHand": (-12, 0, 68),
+        "mixamorigRightShoulder": (0, 0, 8),
+        "mixamorigRightArm": (-30, 14, -36),
+        "mixamorigRightForeArm": (56, 0, 0),
+    }
+    hand_lift = {
+        "mixamorigHips": (26, -6, 1),
+        "mixamorigSpine": (10, 2, 0),
+        "mixamorigSpine1": (10, 2, 0),
+        "mixamorigSpine2": (10, 3, -1),
+        "mixamorigNeck": (-20, -1, 0),
+        "mixamorigHead": (-26, -1, 0),
+        "mixamorigRightUpLeg": (90, 10, -16),
+        "mixamorigRightLeg": (-96, 0, 0),
+        "mixamorigRightFoot": (16, 0, 0),
+        "mixamorigLeftUpLeg": (28, -4, 14),
+        "mixamorigLeftLeg": (-98, 0, 0),
+        "mixamorigLeftFoot": (0, 0, 0),
+        "mixamorigLeftArm": (48, 0, 24),
+        "mixamorigLeftForeArm": (72, 0, 0),
+        "mixamorigLeftHand": (-14, 0, 0),
+        "mixamorigRightArm": (-12, 0, -38),
+        "mixamorigRightForeArm": (62, 0, 0),
+    }
+    launch = {
+        "mixamorigHips": (8, 0, 0),
+        "mixamorigSpine": (2, 0, 0),
+        "mixamorigSpine1": (2, 0, 0),
+        "mixamorigSpine2": (1, 0, 0),
+        "mixamorigNeck": (-4, 0, 0),
+        "mixamorigHead": (-5, 0, 0),
+        "mixamorigRightUpLeg": (18, 2, -6),
+        "mixamorigRightLeg": (-22, 0, 0),
+        "mixamorigRightFoot": (-14, 0, 0),
+        "mixamorigLeftUpLeg": (14, -2, 6),
+        "mixamorigLeftLeg": (-20, 0, 0),
+        "mixamorigLeftFoot": (-16, 0, 0),
+        "mixamorigLeftArm": (26, 0, 52),
+        "mixamorigLeftForeArm": (28, 0, 0),
+        "mixamorigRightArm": (26, 0, -52),
+        "mixamorigRightForeArm": (28, 0, 0),
+    }
+    air_apex = {
+        "mixamorigHips": (4, 0, 0),
+        "mixamorigSpine": (-2, 0, 0),
+        "mixamorigSpine1": (-3, 0, 0),
+        "mixamorigSpine2": (-4, 0, 0),
+        "mixamorigNeck": (2, 0, 0),
+        "mixamorigHead": (2, 0, 0),
+        "mixamorigRightUpLeg": (42, 4, -10),
+        "mixamorigRightLeg": (-52, 0, 0),
+        "mixamorigRightFoot": (-16, 0, 0),
+        "mixamorigLeftUpLeg": (34, -4, 10),
+        "mixamorigLeftLeg": (-46, 0, 0),
+        "mixamorigLeftFoot": (-18, 0, 0),
+        "mixamorigLeftArm": (18, 0, 74),
+        "mixamorigLeftForeArm": (30, 0, 0),
+        "mixamorigRightArm": (18, 0, -74),
+        "mixamorigRightForeArm": (30, 0, 0),
+    }
+    land = {
+        "mixamorigHips": (16, 0, 0),
+        "mixamorigSpine": (7, 0, 0),
+        "mixamorigSpine1": (7, 0, 0),
+        "mixamorigSpine2": (6, 0, 0),
+        "mixamorigNeck": (-10, 0, 0),
+        "mixamorigHead": (-12, 0, 0),
+        "mixamorigRightUpLeg": (50, 0, -8),
+        "mixamorigRightLeg": (-58, 0, 0),
+        "mixamorigRightFoot": (12, 0, 0),
+        "mixamorigLeftUpLeg": (50, 0, 8),
+        "mixamorigLeftLeg": (-58, 0, 0),
+        "mixamorigLeftFoot": (12, 0, 0),
+        "mixamorigLeftArm": (44, 0, 26),
+        "mixamorigLeftForeArm": (28, 0, 0),
+        "mixamorigRightArm": (44, 0, -26),
+        "mixamorigRightForeArm": (28, 0, 0),
+    }
+    hero = {
+        "mixamorigHips": (0, 0, 0),
+        "mixamorigSpine": (0, 0, 0),
+        "mixamorigSpine1": (-1, 0, 0),
+        "mixamorigSpine2": (-2, 0, 0),
+        "mixamorigNeck": (1, 0, 0),
+        "mixamorigHead": (0, 0, 0),
+        "mixamorigRightUpLeg": (3, 0, -4),
+        "mixamorigRightLeg": (-5, 0, 0),
+        "mixamorigRightFoot": (2, 0, 0),
+        "mixamorigLeftUpLeg": (3, 0, 4),
+        "mixamorigLeftLeg": (-5, 0, 0),
+        "mixamorigLeftFoot": (2, 0, 0),
+        "mixamorigLeftArm": (6, 0, 10),
+        "mixamorigLeftForeArm": (18, 0, 0),
+        "mixamorigRightArm": (6, 0, -10),
+        "mixamorigRightForeArm": (18, 0, 0),
+    }
+
+    if lu < 0.18:
+        t = _smoothstep(lu / 0.18)
+        pose = blend_dict(hero, crouch, t)
+        lift = 0.0
+        curl_l = 24.0 - 20.0 * t
+        curl_r = 24.0 + 44.0 * t
+    elif lu < 0.30:
+        pose = crouch
+        lift = 0.0
+        curl_l = 4.0
+        curl_r = 68.0
+    elif lu < 0.46:
+        t = _smoothstep((lu - 0.30) / 0.16)
+        pose = blend_dict(crouch, hand_lift, t)
+        lift = 0.0
+        curl_l = 4.0 + 38.0 * t
+        curl_r = 68.0 - 16.0 * t
+    elif lu < 0.54:
+        t = _smoothstep((lu - 0.46) / 0.08)
+        pose = blend_dict(hand_lift, launch, t)
+        lift = 0.0
+        curl_l = 42.0 - 20.0 * t
+        curl_r = 52.0 - 30.0 * t
+    elif lu < 0.76:
+        tu = (lu - 0.54) / 0.22
+        if tu < 0.35:
+            pose = blend_dict(launch, air_apex, _smoothstep(tu / 0.35))
+        elif tu > 0.70:
+            pose = blend_dict(air_apex, land, _smoothstep((tu - 0.70) / 0.30))
+        else:
+            pose = air_apex
+        lift = 0.48 * (math.sin(math.pi * tu) ** 1.15)
+        curl_l = 22.0
+        curl_r = 22.0
+    elif lu < 0.92:
+        t = _smoothstep((lu - 0.76) / 0.16)
+        pose = blend_dict(land, hero, t)
+        lift = 0.0
+        curl_l = 22.0 - 2.0 * t
+        curl_r = 22.0 - 2.0 * t
+    else:
+        pose = hero
+        lift = 0.0
+        curl_l = 20.0
+        curl_r = 20.0
+
+    for bn, (rx, ry, rz) in pose.items():
+        set_bone_rot(arm_obj, bn, rx, ry, rz)
+    set_hand_curl(arm_obj, "Right", amount_deg=curl_r, thumb_deg=curl_r * 0.6)
+    set_hand_curl(arm_obj, "Left", amount_deg=curl_l, thumb_deg=curl_l * 0.5)
+    return lift
+
+
 def _pose_duo_show(arm_obj, u):
     """
     24.0s synchronized 6-act duet ("给卡布的星光小魔术") paired with wheeled robot DuoShow:
-      Act 1 [0.0000, 0.1875] (0.0-4.5s) : 奇仔 Spider-Man crouch -> slow hand lift -> vertical jump!
+      Act 1 [0.0000, 0.1875] (0.0-4.5s) : Upright -> Spider-Man crouch -> hand lift -> vertical jump -> upright hold!
       Act 2 [0.1875, 0.3333] (4.5-8.0s) : Turn head right (+X) watching 元仔's 360° spin drift!
       Act 3 [0.3333, 0.5000] (8.0-12.0s): Extend Left palm catching flying starlight orb!
       Act 4 [0.5000, 0.7083] (12.0-17.0s): Starlight Butterfly Burst grand reveal!
-      Act 5 [0.7083, 0.8333] (17.0-20.0s): Glide +0.44m inward -> Left fist bump at u=0.775 -> glide back!
-      Act 6 [0.8333, 1.0000] (20.0-24.0s): Palm-up 3D glowing star presentation finale!
+      Act 5 [0.7083, 0.8333] (17.0-20.0s): Step +0.44m inward -> Left fist bump at u=0.775 -> step back!
+      Act 6 [0.8333, 1.0000] (20.0-24.0s): Palm-up 3D glowing star presentation finale -> upright settle!
     Returns (lift, dx_world).
     """
     dx = 0.0
     if u < 0.1875:
-        return _pose_hero_leap(arm_obj, u / 0.1875), 0.0
+        return _pose_duo_act1_leap(arm_obj, u / 0.1875), 0.0
     if u < 0.3333:
         lu = (u - 0.1875) / (0.3333 - 0.1875)
         turn = math.sin(math.pi * lu)
@@ -2864,10 +3039,10 @@ def _pose_duo_show(arm_obj, u):
         set_bone_rot(arm_obj, "mixamorigSpine2", rx_deg=3.0 * catch_dip, ry_deg=12.0 * reach)
         set_bone_rot(arm_obj, "mixamorigNeck", rx_deg=6.0 * reach, ry_deg=6.0 * reach)
         set_bone_rot(arm_obj, "mixamorigHead", rx_deg=10.0 * reach, ry_deg=12.0 * reach)
-        set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=24.0 * reach + 8.0 * catch_dip, rz_deg=8.0 * reach)
-        set_bone_rot(arm_obj, "mixamorigLeftForeArm", rx_deg=68.0 * reach)
+        set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=6.0 + 18.0 * reach + 8.0 * catch_dip, rz_deg=8.0)
+        set_bone_rot(arm_obj, "mixamorigLeftForeArm", rx_deg=18.0 + 50.0 * reach)
         set_bone_rot(arm_obj, "mixamorigLeftHand", rx_deg=-6.0 * reach, ry_deg=-90.0 * reach)
-        set_hand_curl(arm_obj, "Left", amount_deg=8.0, thumb_deg=4.0)
+        set_hand_curl(arm_obj, "Left", amount_deg=20.0 - 12.0 * reach, thumb_deg=12.0 - 8.0 * reach)
         set_bone_rot(arm_obj, "mixamorigRightArm", rx_deg=8.0, rz_deg=-10.0)
         set_bone_rot(arm_obj, "mixamorigRightForeArm", rx_deg=20.0)
         set_hand_curl(arm_obj, "Right", amount_deg=18.0, thumb_deg=10.0)
@@ -2879,43 +3054,65 @@ def _pose_duo_show(arm_obj, u):
     if u < 0.7083:
         return _pose_starlight_burst(arm_obj, (u - 0.5000) / (0.7083 - 0.5000)), 0.0
     if u < 0.8333:
-        # Act 5: Glide +0.44m inward -> Left fist bump at exact u=0.775 -> recoil -> glide back!
+        # Act 5: Lateral 2-step +0.44m inward -> smooth wrist-to-fist -> Left fist bump at u=0.775 -> recoil -> step back!
         lu = (u - 0.7083) / (0.8333 - 0.7083)
+        hand_rx = 0.0
+        hand_ry = 0.0
+        s_lead = 0.0
+        s_trail = 0.0
         if lu < 0.36:
             mt = _smoothstep(lu / 0.36)
             dx = 0.44 * mt
-            arm_rx = 32.0 * mt
-            fa_rx = 24.0 + 60.0 * mt
+            arm_rx = 22.0 + 10.0 * mt
+            fa_rx = 68.0 + 16.0 * mt
+            hand_rx = -4.0 * (1.0 - mt)
+            hand_ry = -88.0 * (1.0 - mt)
+            fist_l = 8.0 + 70.0 * mt
+            yaw = 8.0 * (1.0 - mt) + 22.0 * math.sin(math.pi * min(1.0, lu / 0.90))
+            s_lead = math.sin(math.pi * min(1.0, max(0.0, lu / 0.20)))
+            s_trail = math.sin(math.pi * min(1.0, max(0.0, (lu - 0.14) / 0.22)))
         elif lu < 0.533:
             dx = 0.44
             pt = _smoothstep((lu - 0.36) / 0.173)
             arm_rx = 32.0 + 54.0 * pt
             fa_rx = 84.0 - 68.0 * pt
+            fist_l = 78.0
+            yaw = 22.0 * math.sin(math.pi * min(1.0, lu / 0.90))
         elif lu < 0.68:
             dx = 0.44
             rt = _smoothstep((lu - 0.533) / 0.147)
             arm_rx = 86.0 - 38.0 * rt
             fa_rx = 16.0 + 42.0 * rt
+            fist_l = 78.0
+            yaw = 22.0 * math.sin(math.pi * min(1.0, lu / 0.90))
         else:
             bt = _smoothstep((lu - 0.68) / 0.32)
             dx = 0.44 * (1.0 - bt)
             arm_rx = 48.0 * (1.0 - bt) + 6.0 * bt
             fa_rx = 58.0 * (1.0 - bt) + 18.0 * bt
+            fist_l = 78.0 - 58.0 * bt
+            yaw = 22.0 * math.sin(math.pi * min(1.0, lu / 0.90))
+            s_trail = math.sin(math.pi * min(1.0, max(0.0, (lu - 0.68) / 0.18)))
+            s_lead = math.sin(math.pi * min(1.0, max(0.0, (lu - 0.80) / 0.20)))
 
-        yaw = 22.0 * math.sin(math.pi * min(1.0, lu / 0.90))
-        set_bone_rot(arm_obj, "mixamorigHips", ry_deg=yaw)
+        hip_roll = 2.5 * (s_trail - s_lead)
+        set_bone_rot(arm_obj, "mixamorigHips", ry_deg=yaw, rz_deg=hip_roll)
         set_bone_rot(arm_obj, "mixamorigSpine2", ry_deg=yaw * 0.45)
         set_bone_rot(arm_obj, "mixamorigHead", ry_deg=yaw * 0.45)
-        set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=arm_rx, rz_deg=12.0 * math.sin(math.pi * lu))
+        set_bone_rot(arm_obj, "mixamorigLeftArm", rx_deg=arm_rx, rz_deg=6.0 + 6.0 * math.sin(math.pi * lu))
         set_bone_rot(arm_obj, "mixamorigLeftForeArm", rx_deg=fa_rx)
-        set_hand_curl(arm_obj, "Left", amount_deg=78.0, thumb_deg=50.0)
+        set_bone_rot(arm_obj, "mixamorigLeftHand", rx_deg=hand_rx, ry_deg=hand_ry)
+        set_hand_curl(arm_obj, "Left", amount_deg=fist_l, thumb_deg=fist_l * 0.64)
         set_bone_rot(arm_obj, "mixamorigRightArm", rx_deg=6.0, rz_deg=-10.0)
         set_bone_rot(arm_obj, "mixamorigRightForeArm", rx_deg=20.0)
         set_hand_curl(arm_obj, "Right", amount_deg=22.0, thumb_deg=12.0)
-        for side, sgn in (("Left", +1.0), ("Right", -1.0)):
-            set_bone_rot(arm_obj, f"mixamorig{side}UpLeg", rx_deg=3.0, rz_deg=sgn * 3.0)
-            set_bone_rot(arm_obj, f"mixamorig{side}Leg", rx_deg=-6.0)
-            set_bone_rot(arm_obj, f"mixamorig{side}Foot", rx_deg=3.0)
+
+        set_bone_rot(arm_obj, "mixamorigLeftUpLeg", rx_deg=3.0 + 18.0 * s_lead, rz_deg=3.0 + 9.0 * s_lead)
+        set_bone_rot(arm_obj, "mixamorigLeftLeg", rx_deg=-6.0 - 30.0 * s_lead)
+        set_bone_rot(arm_obj, "mixamorigLeftFoot", rx_deg=3.0 + 12.0 * s_lead)
+        set_bone_rot(arm_obj, "mixamorigRightUpLeg", rx_deg=3.0 + 18.0 * s_trail, rz_deg=-3.0 - 9.0 * s_trail)
+        set_bone_rot(arm_obj, "mixamorigRightLeg", rx_deg=-6.0 - 30.0 * s_trail)
+        set_bone_rot(arm_obj, "mixamorigRightFoot", rx_deg=3.0 + 12.0 * s_trail)
         return 0.0, dx
     return _pose_star_gift(arm_obj, (u - 0.8333) / (1.0000 - 0.8333)), 0.0
 
@@ -2964,11 +3161,7 @@ def bake_animations(arm_obj):
             bpy.context.view_layer.update()
 
             if clip_name == "DuoShow":
-                if u < 0.1875:
-                    lu = u / 0.1875
-                    active_ground = kneel_ground_meshes if (lu < 0.42 or lu > 0.92) else ground_meshes
-                else:
-                    active_ground = ground_meshes
+                active_ground = kneel_ground_meshes if u < 0.1875 else ground_meshes
             elif ref_meshes is None:
                 active_ground = kneel_ground_meshes if (u < 0.42 or u > 0.92) else ground_meshes
             else:
@@ -3281,6 +3474,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-draco", action="store_true")
+    parser.add_argument("--skip-renders", action="store_true")
     args = parser.parse_args(argv)
 
     print("\n========== Building Motion-Ready CAD Humanoid Robot ==========")
@@ -3336,20 +3530,21 @@ def main():
     print(f"  [Export] Saved {OUT_PATH} ({size_kb:.1f} KB, draco={not args.no_draco})")
     inspect_glb_animations(OUT_PATH)
 
-    # Hide alternate heads while rendering default baseline IoU & motion sheets
-    alt_prefixes = ("HeadSpider_", "HeadMiles_", "HeadGwen_", "HeadIron_")
-    for obj in bpy.data.objects:
-        if obj.type == "MESH" and obj.name.startswith(alt_prefixes):
-            obj.hide_render = True
+    if not args.skip_renders:
+        # Hide alternate heads while rendering default baseline IoU & motion sheets
+        alt_prefixes = ("HeadSpider_", "HeadMiles_", "HeadGwen_", "HeadIron_")
+        for obj in bpy.data.objects:
+            if obj.type == "MESH" and obj.name.startswith(alt_prefixes):
+                obj.hide_render = True
 
-    # Disable NLA stack evaluation so Rest-Pose overlays & Motion Sheet reflect exact manual poses
-    arm_obj.animation_data.use_nla = False
-    arm_obj.animation_data.action = None
-    reset_pose(arm_obj)
-    render_and_build_overlay()
-    render_5_heads_sheet(arm_obj)
-    render_motion_poses_sheet(arm_obj)
-    render_starlight_poses_sheet(arm_obj)
+        # Disable NLA stack evaluation so Rest-Pose overlays & Motion Sheet reflect exact manual poses
+        arm_obj.animation_data.use_nla = False
+        arm_obj.animation_data.action = None
+        reset_pose(arm_obj)
+        render_and_build_overlay()
+        render_5_heads_sheet(arm_obj)
+        render_motion_poses_sheet(arm_obj)
+        render_starlight_poses_sheet(arm_obj)
     print("BASELINE_HUMANOID_DONE")
 
 
