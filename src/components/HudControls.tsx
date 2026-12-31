@@ -1,5 +1,8 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
+  Car,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Dog,
   Film,
@@ -24,6 +27,7 @@ import {
   HEAD_MASK_PRESETS,
   STARLIGHT_MOTION_PRESETS,
   STUDIO_BACKDROP_PRESETS,
+  WHEELED_CAR_MOTION_PRESETS,
   WHEELED_DOG_MOTION_PRESETS,
   WHEELED_MOTION_PRESETS,
   type ActiveRoleTab,
@@ -131,9 +135,33 @@ export function HudControls({
   const leftInputRef = useRef<HTMLInputElement>(null)
   const rightInputRef = useRef<HTMLInputElement>(null)
   const mocapInputRef = useRef<HTMLInputElement>(null)
+  const [consoleCollapsed, setConsoleCollapsed] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (e.key.toLowerCase() === 'h') {
+        setConsoleCollapsed((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const hasDogMorph =
     wheeledAvailableClips.includes('ToDog') && wheeledAvailableClips.includes('DogIdle')
+  const hasCarMorph =
+    wheeledAvailableClips.includes('ToCar') && wheeledAvailableClips.includes('CarIdle')
   const hasDuoShow =
     availableClips.includes('DuoShow') && wheeledAvailableClips.includes('DuoShow')
 
@@ -162,6 +190,31 @@ export function HudControls({
       : activeTab === 'wheeled'
         ? wheeledClip !== null
         : motion.activeClip !== null || wheeledClip !== null)
+
+  const activeHumanoidLabel =
+    motion.activeClip === null
+      ? '静止'
+      : motion.activeClip === motion.customClipName
+        ? '外部动捕'
+        : BASIC_MOTION_PRESETS.find((p) => p.id === motion.activeClip)?.label ??
+          STARLIGHT_MOTION_PRESETS.find((p) => p.id === motion.activeClip)?.label ??
+          motion.activeClip
+
+  const activeWheeledLabel =
+    wheeledClip === null
+      ? '静止'
+      : WHEELED_MOTION_PRESETS.find((p) => p.id === wheeledClip)?.label ??
+        WHEELED_DOG_MOTION_PRESETS.find((p) => p.id === wheeledClip)?.label ??
+        WHEELED_CAR_MOTION_PRESETS.find((p) => p.id === wheeledClip)?.label ??
+        wheeledClip
+
+  const collapsedSummary = duoShowActive
+    ? '双机合作秀'
+    : activeTab === 'humanoid'
+      ? `奇仔 · ${activeHumanoidLabel}`
+      : activeTab === 'wheeled'
+        ? `元仔 · ${activeWheeledLabel}`
+        : '双机控制台'
 
   return (
     <div className="hud-shell">
@@ -521,11 +574,42 @@ export function HudControls({
 
       {/* Zone 3: Bottom Role-Tabbed Command Console */}
       <footer className="hud-bottom-area">
-        <div className="hud-hint-bottom">
-          左键拖拽旋转 · 滚轮缩放 · 右键平移 · 支持拖拽 .glb 替换模型
-        </div>
+        {consoleCollapsed ? (
+          <div className="hud-bottom-pill" role="region" aria-label="已收起的控制台">
+            <button
+              type="button"
+              className="hud-btn hud-icon-btn"
+              disabled={!canPlayPause}
+              aria-label={motion.isPlaying ? '暂停动作' : '播放动作'}
+              title={motion.isPlaying ? '暂停' : '播放'}
+              onClick={onTogglePlay}
+            >
+              {motion.isPlaying ? (
+                <Pause size={13} aria-hidden="true" />
+              ) : (
+                <Play size={13} aria-hidden="true" />
+              )}
+            </button>
+            <span className="hud-bottom-pill-label">{collapsedSummary}</span>
+            <span className="dock-divider dock-divider-sm" aria-hidden="true" />
+            <button
+              type="button"
+              className="hud-btn hud-btn-xs"
+              onClick={() => setConsoleCollapsed(false)}
+              title="展开底部控制台 (快捷键 H)"
+              aria-label="展开底部控制台"
+            >
+              <ChevronUp size={13} aria-hidden="true" />
+              <span>展开</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="hud-hint-bottom">
+              左键拖拽旋转 · 滚轮缩放 · 右键平移 · 支持拖拽 .glb 替换模型 · H 键收起面板
+            </div>
 
-        <section className="hud-bottom-console" aria-label="角色操控与演出控制台">
+            <section className="hud-bottom-console" aria-label="角色操控与演出控制台">
           <div className="console-header">
             <div className="role-tabs" role="tablist" aria-label="选择控制对象">
               <button
@@ -615,6 +699,18 @@ export function HudControls({
               >
                 <Sparkles size={13} aria-hidden="true" />
               </button>
+
+              <span className="dock-divider dock-divider-sm" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="hud-btn hud-icon-btn"
+                onClick={() => setConsoleCollapsed(true)}
+                title="收起底部控制台 (快捷键 H)"
+                aria-label="收起底部控制台"
+              >
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
             </div>
           </div>
 
@@ -664,7 +760,7 @@ export function HudControls({
                 </button>
                 <button
                   type="button"
-                  className={`hud-btn hud-btn-motion ${!duoShowActive && stageRoam && motion.activeClip === 'Walk' && (wheeledClip === 'DogTrot' || wheeledClip === 'SpinDrift') ? 'active' : ''}`}
+                  className={`hud-btn hud-btn-motion ${!duoShowActive && stageRoam && motion.activeClip === 'Walk' && (wheeledClip === 'DogTrot' || wheeledClip === 'CarCruise' || wheeledClip === 'SpinDrift') ? 'active' : ''}`}
                   onClick={onDualPatrol}
                 >
                   双机同台巡游
@@ -786,9 +882,24 @@ export function HudControls({
                         <Dog size={13} aria-hidden="true" />
                         <span>四足机器狗</span>
                         {wheeledForm === 'dog' && wheeledTransitioning && (
-                          <span className="mask-active-tag">折叠中…</span>
+                          <span className="mask-active-tag">变形中…</span>
                         )}
                       </button>
+                      {hasCarMorph && (
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={wheeledForm === 'car'}
+                          className={`hud-btn hud-btn-motion ${wheeledForm === 'car' ? 'active' : ''}`}
+                          onClick={() => onSelectWheeledForm('car')}
+                        >
+                          <Car size={13} aria-hidden="true" />
+                          <span>四轮巡航车</span>
+                          {wheeledForm === 'car' && wheeledTransitioning && (
+                            <span className="mask-active-tag">变形中…</span>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -796,8 +907,8 @@ export function HudControls({
                 <div className="deck-row">
                   <span className="deck-label">动作</span>
                   <div className="chip-strip" role="group" aria-label="元仔当前形态动作">
-                    {wheeledForm === 'dog'
-                      ? WHEELED_DOG_MOTION_PRESETS.filter((p) =>
+                    {wheeledForm === 'car'
+                      ? WHEELED_CAR_MOTION_PRESETS.filter((p) =>
                           wheeledAvailableClips.includes(p.id)
                         ).map((p) => (
                           <button
@@ -810,25 +921,41 @@ export function HudControls({
                             {p.label}
                           </button>
                         ))
-                      : WHEELED_MOTION_PRESETS.filter(
-                          (p) => p.id === null || wheeledAvailableClips.includes(p.id)
-                        ).map((p) => (
-                          <button
-                            key={p.id ?? 'wm-rest'}
-                            type="button"
-                            className={`hud-btn hud-btn-motion ${!duoShowActive && wheeledClip === p.id ? 'active' : ''}`}
-                            aria-pressed={!duoShowActive && wheeledClip === p.id}
-                            onClick={() => onSelectWheeledClip(p.id)}
-                          >
-                            {p.label}
-                          </button>
-                        ))}
+                      : wheeledForm === 'dog'
+                        ? WHEELED_DOG_MOTION_PRESETS.filter((p) =>
+                            wheeledAvailableClips.includes(p.id)
+                          ).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`hud-btn hud-btn-motion ${!duoShowActive && wheeledClip === p.id ? 'active' : ''}`}
+                              aria-pressed={!duoShowActive && wheeledClip === p.id}
+                              onClick={() => onSelectWheeledClip(p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))
+                        : WHEELED_MOTION_PRESETS.filter(
+                            (p) => p.id === null || wheeledAvailableClips.includes(p.id)
+                          ).map((p) => (
+                            <button
+                              key={p.id ?? 'wm-rest'}
+                              type="button"
+                              className={`hud-btn hud-btn-motion ${!duoShowActive && wheeledClip === p.id ? 'active' : ''}`}
+                              aria-pressed={!duoShowActive && wheeledClip === p.id}
+                              onClick={() => onSelectWheeledClip(p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
                   </div>
                 </div>
               </div>
             )}
           </div>
         </section>
+          </>
+        )}
       </footer>
     </div>
   )

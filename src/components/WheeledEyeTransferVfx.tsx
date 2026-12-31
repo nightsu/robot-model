@@ -101,6 +101,15 @@ export function WheeledEyeTransferVfx({
       if (u >= 0.53 && u <= 0.75) {
         orbProgress = t
       }
+    } else if (activeClip === 'ToCar') {
+      const t = clamp01((u - 0.50) / 0.20)
+      chestIntensity = (1 - t) * boost
+      dogIntensity = t * boost * 1.12
+      const bell = Math.sin(Math.PI * t)
+      stripPulse = bell * bell * 5.4
+      if (u >= 0.49 && u <= 0.71) {
+        orbProgress = t
+      }
     } else if (activeClip === 'ToBiped') {
       const t = clamp01((u - 0.26) / 0.20)
       dogIntensity = (1 - t) * boost
@@ -110,9 +119,29 @@ export function WheeledEyeTransferVfx({
       if (u >= 0.25 && u <= 0.47) {
         orbProgress = 1 - t
       }
-    } else if (activeClip === 'DogIdle' || activeClip === 'DogTrot') {
+    } else if (activeClip === 'CarToBiped') {
+      const t = clamp01((u - 0.30) / 0.20)
+      dogIntensity = (1 - t) * boost * 1.12
+      chestIntensity = t * boost
+      const bell = Math.sin(Math.PI * t)
+      stripPulse = bell * bell * 5.4
+      if (u >= 0.29 && u <= 0.51) {
+        orbProgress = 1 - t
+      }
+    } else if (
+      activeClip === 'DogIdle' ||
+      activeClip === 'DogTrot' ||
+      activeClip === 'DogSitShake' ||
+      activeClip === 'DogPlayBow' ||
+      activeClip === 'DogToCar' ||
+      activeClip === 'CarToDog'
+    ) {
       chestIntensity = 0
       dogIntensity = boost
+      stripPulse = 0
+    } else if (activeClip === 'CarIdle' || activeClip === 'CarCruise' || activeClip === 'CarDrift') {
+      chestIntensity = 0
+      dogIntensity = boost * 1.18
       stripPulse = 0
     }
 

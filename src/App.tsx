@@ -97,6 +97,7 @@ export default function App() {
   const humanoidPosRef = useRef<THREE.Vector3>(new THREE.Vector3(-1.05, 0, 0))
   const wheeledPosRef = useRef<THREE.Vector3>(new THREE.Vector3(1.05, 0, 0))
   const duoPhaseRef = useRef<number>(0)
+  const duoTimeRef = useRef<number>(0)
 
   const handleHumanoidClipsLoaded = useCallback((clips: string[]) => {
     setAvailableClips(clips)
@@ -134,6 +135,7 @@ export default function App() {
     setWheeledForm('biped')
     setWheeledTransitioning(false)
     duoPhaseRef.current = 0
+    duoTimeRef.current = 0
     setMotion((prev) => ({ ...prev, activeClip: 'DuoShow', isPlaying: true }))
     setWheeledClip('DuoShow')
     setSyncSignal((n) => n + 1)
@@ -164,7 +166,9 @@ export default function App() {
       activeClip: availableClips.includes('Walk') ? 'Walk' : 'Idle',
       isPlaying: true,
     }))
-    if (wheeledForm === 'dog' && wheeledAvailableClips.includes('DogTrot')) {
+    if (wheeledForm === 'car' && wheeledAvailableClips.includes('CarCruise')) {
+      setWheeledClip('CarCruise')
+    } else if (wheeledForm === 'dog' && wheeledAvailableClips.includes('DogTrot')) {
       setWheeledClip('DogTrot')
     } else if (wheeledAvailableClips.includes('SpinDrift')) {
       setWheeledForm('biped')
@@ -190,34 +194,35 @@ export default function App() {
         setDuoShowActive(false)
         setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
       }
-      if (nextForm === 'dog') {
-        if (wheeledForm === 'dog' && !wheeledTransitioning) {
-          setWheeledClip('DogIdle')
-          return
-        }
-        setWheeledForm('dog')
-        setWheeledTransitioning(true)
-        setWheeledClip('ToDog')
-        setMotion((prev) => ({ ...prev, isPlaying: true }))
-      } else {
-        if (wheeledForm === 'biped' && !wheeledTransitioning) {
-          setWheeledClip('Idle')
-          return
-        }
-        setWheeledForm('biped')
-        setWheeledTransitioning(true)
-        setWheeledClip('ToBiped')
-        setMotion((prev) => ({ ...prev, isPlaying: true }))
+      if (nextForm === wheeledForm && !wheeledTransitioning) {
+        setWheeledClip(nextForm === 'car' ? 'CarIdle' : nextForm === 'dog' ? 'DogIdle' : 'Idle')
+        return
       }
+
+      let transitionClip = 'ToBiped'
+      if (wheeledForm === 'biped' && nextForm === 'dog') transitionClip = 'ToDog'
+      else if (wheeledForm === 'biped' && nextForm === 'car') transitionClip = 'ToCar'
+      else if (wheeledForm === 'dog' && nextForm === 'biped') transitionClip = 'ToBiped'
+      else if (wheeledForm === 'dog' && nextForm === 'car') transitionClip = 'DogToCar'
+      else if (wheeledForm === 'car' && nextForm === 'biped') transitionClip = 'CarToBiped'
+      else if (wheeledForm === 'car' && nextForm === 'dog') transitionClip = 'CarToDog'
+
+      setWheeledForm(nextForm)
+      setWheeledTransitioning(true)
+      setWheeledClip(transitionClip)
+      setMotion((prev) => ({ ...prev, isPlaying: true }))
     },
     [duoShowActive, wheeledForm, wheeledTransitioning]
   )
 
   const handleWheeledClipFinished = useCallback((clipName: string) => {
-    if (clipName === 'ToDog') {
+    if (clipName === 'ToDog' || clipName === 'CarToDog') {
       setWheeledTransitioning(false)
       setWheeledClip('DogIdle')
-    } else if (clipName === 'ToBiped') {
+    } else if (clipName === 'ToCar' || clipName === 'DogToCar') {
+      setWheeledTransitioning(false)
+      setWheeledClip('CarIdle')
+    } else if (clipName === 'ToBiped' || clipName === 'CarToBiped') {
       setWheeledTransitioning(false)
       setWheeledClip('Idle')
     } else if (clipName === 'DuoShow') {
@@ -472,6 +477,8 @@ export default function App() {
             stageRoam={stageRoam}
             livePosRef={humanoidPosRef}
             externalPhaseRef={duoPhaseRef}
+            duoMasterTimeRef={duoTimeRef}
+            isDuoMaster={true}
             customClip={customClip}
             headMask={headMask}
             headMaskReplay={headMaskReplay}
@@ -498,7 +505,9 @@ export default function App() {
             syncSignal={syncSignal}
             stageRoam={stageRoam}
             livePosRef={wheeledPosRef}
-            oneShotClips={['ToDog', 'ToBiped', 'DuoShow']}
+            duoMasterTimeRef={duoTimeRef}
+            isDuoMaster={false}
+            oneShotClips={['ToDog', 'ToBiped', 'ToCar', 'CarToBiped', 'DogToCar', 'CarToDog', 'DuoShow']}
             onClipFinished={handleWheeledClipFinished}
             onClipsLoaded={handleWheeledClipsLoaded}
             onRootReady={handleWheeledRootReady}
@@ -572,7 +581,22 @@ export default function App() {
             setMotion((prev) => ({ ...prev, activeClip: 'Idle', isPlaying: true }))
           }
           setWheeledTransitioning(false)
-          if (clipName === 'DogIdle' || clipName === 'DogTrot' || clipName === 'ToDog') {
+          if (
+            clipName === 'CarIdle' ||
+            clipName === 'CarCruise' ||
+            clipName === 'CarDrift' ||
+            clipName === 'ToCar' ||
+            clipName === 'DogToCar'
+          ) {
+            setWheeledForm('car')
+          } else if (
+            clipName === 'DogIdle' ||
+            clipName === 'DogTrot' ||
+            clipName === 'DogSitShake' ||
+            clipName === 'DogPlayBow' ||
+            clipName === 'ToDog' ||
+            clipName === 'CarToDog'
+          ) {
             setWheeledForm('dog')
           } else {
             setWheeledForm('biped')

@@ -22,7 +22,7 @@ import argparse
 import numpy as np
 import bpy
 import bmesh
-from mathutils import Vector, Matrix, Euler
+from mathutils import Vector, Matrix, Euler, Quaternion
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF_PATH = os.path.join(PROJECT_DIR, "assets", "references", "robot_wheeled_turnaround.jpg")
@@ -276,6 +276,31 @@ def add_rounded_box(name, center, half_xyz, mat, bevel_w=0.012, bevel_seg=4, rot
     return finalize_object(bm, name, mat, subsurf=1, bevel_w=bevel_w, bevel_seg=bevel_seg)
 
 
+def add_fender_arc(name, center_xyz, r_in, r_out, width, ang_start_deg, ang_end_deg, mat, n_seg=28):
+    """Build a closed curved wheel-arch fender / gauntlet shell wrapped around the X axle."""
+    cx, cy, cz = center_xyz
+    hw = width * 0.5
+    angs = np.linspace(math.radians(ang_start_deg), math.radians(ang_end_deg), n_seg + 1)
+    bm = bmesh.new()
+    rings = []
+    for a in angs:
+        ca, sa = math.cos(float(a)), math.sin(float(a))
+        v_in_l = bm.verts.new(Vector((cx - hw, cy + ca * r_in, cz + sa * r_in)))
+        v_out_l = bm.verts.new(Vector((cx - hw, cy + ca * r_out, cz + sa * r_out)))
+        v_out_r = bm.verts.new(Vector((cx + hw, cy + ca * r_out, cz + sa * r_out)))
+        v_in_r = bm.verts.new(Vector((cx + hw, cy + ca * r_in, cz + sa * r_in)))
+        rings.append((v_in_l, v_out_l, v_out_r, v_in_r))
+    for i in range(n_seg):
+        r0, r1 = rings[i], rings[i + 1]
+        for k in range(4):
+            kn = (k + 1) % 4
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new((rings[0][3], rings[0][2], rings[0][1], rings[0][0]))
+    bm.faces.new((rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return finalize_object(bm, name, mat, subsurf=1, bevel_w=0.0012, bevel_seg=1)
+
+
 def create_conformed_insert(target_obj, name, mat, boundary_fn, front_offset=0.0012, back_depth=0.0022, n_seg=48, rings=4, axis_mode="front"):
     """axis_mode: 'front' (-Y->+Y), 'back' (+Y->-Y), 'left' (+X->-X), 'right' (-X->+X)."""
     def rc(u, v):
@@ -510,6 +535,7 @@ def build_arms(mats):
         )
         # Option B: Sleek sculpted mechanical front paw (tucked firmly onto forearm tip, flat rubber pad grounded!)
         px, py, pz = sgn * p_wr.x, p_wr.y, p_wr.z
+        add_sphere(f"Elbow_WristBall_{side}", (px, py, pz), (0.030, 0.033, 0.030), mats["Mat_AnodizedGunmetal"], segs=24, rings=16)
         add_cylinder(f"Hand_PawTrim_{side}", (px, py - 0.001, pz + 0.002), 0.031, 0.016, (0.0, -0.18, -1.0), mats["Mat_TitaniumCap"], segs=28, bevel_w=0.0020)
         add_rounded_box(
             f"Hand_PawCore_{side}",
@@ -538,6 +564,135 @@ def build_arms(mats):
                 bevel_w=0.005,
                 bevel_seg=2,
                 rot_euler=(-0.18, 0.0, 0.0),
+            )
+
+        # Scheme A: Forearm-mounted deployable front wheel pod + integrated wheel-arch fender gauntlet
+        p_dep = Vector((sgn * 0.446, -0.032, 0.798))
+        p_fw = Vector((sgn * 0.464, -0.014, 0.895))
+        fw_r = 0.098
+        fw_w = 0.048
+
+        # 1. Forearm hinge boss (stays fixed to ForeArm)
+        add_cylinder(
+            f"FrontWheel_PivotBoss_{side}",
+            (sgn * 0.434, -0.032, 0.798),
+            0.024,
+            0.036,
+            (sgn, 0.0, 0.0),
+            mats["Mat_TitaniumCap"],
+            segs=30,
+            bevel_w=0.002,
+        )
+        # 2. Structural deploy arm strut + inner knuckle drum (rides FrontWheelDeploy)
+        dep_vec = p_fw - p_dep
+        add_cylinder(
+            f"FrontWheel_DeployArm_{side}",
+            p_dep.lerp(p_fw, 0.5),
+            0.015,
+            dep_vec.length + 0.010,
+            dep_vec.normalized(),
+            mats["Mat_AnodizedGunmetal"],
+            segs=24,
+            bevel_w=0.0018,
+        )
+        add_cylinder(
+            f"FrontWheel_DeployArmKnuckle_{side}",
+            (sgn * 0.446, -0.014, 0.895),
+            0.026,
+            0.036,
+            (1.0, 0.0, 0.0),
+            mats["Mat_AnodizedGunmetal"],
+            segs=28,
+            bevel_w=0.002,
+        )
+        # 3. Integrated curved wheel-arch fender / gauntlet + outer titanium lip (rides FrontWheelSteer)
+        add_fender_arc(
+            f"FrontWheel_Fender_{side}",
+            (p_fw.x, p_fw.y, p_fw.z),
+            r_in=0.104,
+            r_out=0.114,
+            width=0.056,
+            ang_start_deg=22.0,
+            ang_end_deg=158.0,
+            mat=mats["Mat_CeramicWhite"],
+            n_seg=28,
+        )
+        add_fender_arc(
+            f"FrontWheel_FenderTrim_{side}",
+            (sgn * 0.484, p_fw.y, p_fw.z),
+            r_in=0.109,
+            r_out=0.117,
+            width=0.016,
+            ang_start_deg=28.0,
+            ang_end_deg=152.0,
+            mat=mats["Mat_TitaniumCap"],
+            n_seg=28,
+        )
+        # 4. Steering knuckle axle (rides FrontWheelSteer)
+        add_cylinder(
+            f"FrontWheel_Axle_{side}",
+            (sgn * 0.448, p_fw.y, p_fw.z),
+            0.022,
+            0.044,
+            (1.0, 0.0, 0.0),
+            mats["Mat_AnodizedGunmetal"],
+            segs=28,
+            bevel_w=0.0018,
+        )
+        # 5. Staggered front wheel assembly (R=0.098m, ~74% of rear wheel, rides FrontWheel)
+        add_cylinder(
+            f"FrontWheel_Tire_{side}",
+            p_fw,
+            fw_r,
+            fw_w,
+            (1.0, 0.0, 0.0),
+            mats["Mat_MatteRubber"],
+            segs=44,
+            bevel_w=0.005,
+            bevel_seg=3,
+        )
+        add_cylinder(
+            f"FrontWheel_RimDark_{side}",
+            p_fw,
+            fw_r * 0.79,
+            fw_w + 0.004,
+            (1.0, 0.0, 0.0),
+            mats["Mat_AnodizedGunmetal"],
+            segs=36,
+            bevel_w=0.0025,
+        )
+        add_cylinder(
+            f"FrontWheel_HubWhite_{side}",
+            (sgn * 0.474, p_fw.y, p_fw.z),
+            fw_r * 0.69,
+            0.038,
+            (1.0, 0.0, 0.0),
+            mats["Mat_CeramicWhite"],
+            segs=36,
+            bevel_w=0.003,
+        )
+        add_cylinder(
+            f"FrontWheel_HubCap_{side}",
+            (sgn * 0.483, p_fw.y, p_fw.z),
+            0.024,
+            0.024,
+            (1.0, 0.0, 0.0),
+            mats["Mat_TitaniumCap"],
+            segs=28,
+            bevel_w=0.002,
+        )
+        for ti in range(16):
+            ang = 2.0 * math.pi * ti / 16.0
+            ry = p_fw.y + math.cos(ang) * (fw_r - 0.003)
+            rz = p_fw.z + math.sin(ang) * (fw_r - 0.003)
+            add_rounded_box(
+                f"FrontWheel_Tread_{side}_{ti}",
+                (p_fw.x, ry, rz),
+                (0.020, 0.007, 0.0042),
+                mats["Mat_AnodizedGunmetal"],
+                bevel_w=0.001,
+                bevel_seg=1,
+                rot_euler=(ang, 0.0, 0.0),
             )
 
 
@@ -669,6 +824,10 @@ def build_wheeled_armature(eye_centers, dog_eye_centers):
         add_bone(f"{side}Arm", (sgn * 0.268, 0.0, 1.335), (sgn * 0.354, +0.014, 1.032), parent=f"{side}Shoulder")
         add_bone(f"{side}ForeArm", (sgn * 0.354, +0.014, 1.032), (sgn * 0.418, -0.048, 0.720), parent=f"{side}Arm")
         add_bone(f"{side}Hand", (sgn * 0.418, -0.048, 0.720), (sgn * 0.418, -0.052, 0.650), parent=f"{side}ForeArm")
+        # Deployable front wheel bones (Scheme A: forearm hinge -> vertical steering kingpin -> rolling hub)
+        add_bone(f"{side}FrontWheelDeploy", (sgn * 0.446, -0.032, 0.798), (sgn * 0.464, -0.014, 0.895), parent=f"{side}ForeArm", roll_vec=Vector((0.0, -1.0, 0.0)))
+        add_bone(f"{side}FrontWheelSteer", (sgn * 0.464, -0.014, 0.895), (sgn * 0.464, -0.014, 0.955), parent=f"{side}FrontWheelDeploy", roll_vec=Vector((0.0, -1.0, 0.0)))
+        add_bone(f"{side}FrontWheel", (sgn * 0.464, -0.014, 0.895), (sgn * 0.464 + 0.06, -0.014, 0.895), parent=f"{side}FrontWheelSteer", roll_vec=Vector((0.0, 0.0, 1.0)))
 
         # Digitigrade wheel legs (rot_x > 0 swings thigh FORWARD, rot_x < 0 bends knee BACKWARD)
         add_bone(f"{side}Hip", (sgn * 0.184, +0.012, 0.790), (sgn * 0.198, -0.118, 0.445), parent="Hips")
@@ -705,6 +864,14 @@ def map_mesh_to_bone(name):
                 return f"{side}Shoulder"
             if name.startswith("Shoulder_Cap_") or name.startswith("UpperArm_"):
                 return f"{side}Arm"
+            if name.startswith("FrontWheel_PivotBoss_"):
+                return f"{side}ForeArm"
+            if name.startswith("FrontWheel_DeployArm"):
+                return f"{side}FrontWheelDeploy"
+            if name.startswith("FrontWheel_Fender") or name.startswith("FrontWheel_Axle_"):
+                return f"{side}FrontWheelSteer"
+            if name.startswith("FrontWheel_"):
+                return f"{side}FrontWheel"
             if name.startswith("Elbow_") or name.startswith("Forearm_"):
                 return f"{side}ForeArm"
             if name.startswith("Hand_"):
@@ -766,8 +933,9 @@ def verify_axes(arm_obj):
     d_k = test_rot_x("LeftKnee", -35.0)
     d_a = test_rot_x("LeftArm", +30.0)
     d_f = test_rot_x("LeftForeArm", +35.0)
-    print(f"  [Axis] Torso(+20)={d_t.y:.3f} Hip(+25)={d_h.y:.3f} Knee(-35)={d_k.y:.3f} Arm(+30)={d_a.y:.3f} ForeArm(+35)={d_f.y:.3f}")
-    assert d_t.y < -0.05 and d_h.y < -0.05 and d_k.y > 0.04 and d_a.y < -0.05 and d_f.y < -0.05
+    d_fd = test_rot_x("LeftFrontWheelDeploy", +90.0)
+    print(f"  [Axis] Torso(+20)={d_t.y:.3f} Hip(+25)={d_h.y:.3f} Knee(-35)={d_k.y:.3f} Arm(+30)={d_a.y:.3f} ForeArm(+35)={d_f.y:.3f} FWDeploy(+90)={d_fd.y:.3f}")
+    assert d_t.y < -0.05 and d_h.y < -0.05 and d_k.y > 0.04 and d_a.y < -0.05 and d_f.y < -0.05 and d_fd.y < -0.05
     print("  [Rig] Wheeled flexion sign checks passed.")
 
 
@@ -881,7 +1049,7 @@ def _pose_spin_drift(arm_obj, u):
         set_rot(arm_obj, f"{side}ForeArm", rx=28.0 * squat + 12.0)
         set_rot(arm_obj, f"{side}Hip", rx=22.0 * squat)
         set_rot(arm_obj, f"{side}Knee", rx=-38.0 * squat)
-        set_rot(arm_obj, f"{side}Wheel", ry=sgn * spin * 1.65)
+        set_rot(arm_obj, f"{side}Wheel", ry=sgn * spin * 2.0)
     return 0.0, 0.0
 
 
@@ -973,89 +1141,143 @@ def _pose_wave_smile(arm_obj, u):
     return 0.0, 0.0
 
 
+def _wduo_act1(arm_obj, lu):
+    lu = max(0.0, min(1.0, lu))
+    admire = math.sin(math.pi * lu)
+    set_rot(arm_obj, "Hips", rx=3.0 * (1.0 - admire), ry=-18.0)
+    set_rot(arm_obj, "Torso", rx=4.0 - 8.0 * admire, ry=-12.0)
+    set_rot(arm_obj, "HeadPod", rx=6.0 - 20.0 * admire, ry=-12.0)
+    set_rot(arm_obj, "LeftArm", rx=10.0, rz=10.0)
+    set_rot(arm_obj, "LeftForeArm", rx=22.0)
+    set_rot(arm_obj, "RightArm", rx=10.0, rz=-10.0)
+    set_rot(arm_obj, "RightForeArm", rx=22.0)
+    set_blink(arm_obj, math.exp(-((lu - 0.75) / 0.06) ** 2) * 0.7)
+    return 0.0, 0.0
+
+
+def _wduo_act2(arm_obj, lu):
+    return _pose_spin_drift(arm_obj, max(0.0, min(1.0, lu)))
+
+
+def _wduo_act3(arm_obj, lu):
+    return _pose_orb_toss(arm_obj, max(0.0, min(1.0, lu)))
+
+
+def _wduo_act4(arm_obj, lu):
+    lu = max(0.0, min(1.0, lu))
+    bounce = math.sin(2.0 * math.pi * 2.5 * lu)
+    set_rot(arm_obj, "Hips", rx=3.0 * max(0.0, bounce), ry=-14.0)
+    set_rot(arm_obj, "Torso", rx=-5.0 * math.sin(math.pi * lu), ry=-10.0)
+    set_rot(arm_obj, "HeadPod", rx=-14.0 * math.sin(math.pi * lu), ry=-10.0 + 18.0 * math.sin(2.0 * math.pi * lu))
+    set_rot(arm_obj, "LeftArm", rx=12.0 + 12.0 * math.sin(math.pi * lu), rz=22.0 * math.sin(math.pi * lu) + 6.0)
+    set_rot(arm_obj, "LeftForeArm", rx=28.0)
+    set_rot(arm_obj, "RightArm", rx=12.0 + 12.0 * math.sin(math.pi * lu), rz=-22.0 * math.sin(math.pi * lu) - 6.0)
+    set_rot(arm_obj, "RightForeArm", rx=28.0)
+    set_blink(arm_obj, 0.7 * math.exp(-((lu - 0.65) / 0.12) ** 2))
+    for side in ("Left", "Right"):
+        set_rot(arm_obj, f"{side}Hip", rx=8.0 * max(0.0, bounce))
+        set_rot(arm_obj, f"{side}Knee", rx=-14.0 * max(0.0, bounce))
+    return 0.0, 0.0
+
+
+def _wduo_act5(arm_obj, lu):
+    lu = max(0.0, min(1.0, lu))
+    dx = 0.0
+    if lu < 0.36:
+        move_t = _smoothstep(lu / 0.36)
+        dx = -0.44 * move_t
+        arm_rx = 16.0 * move_t
+        fa_rx = 30.0 + 48.0 * move_t
+    elif lu < 0.533:
+        dx = -0.44
+        pt = _smoothstep((lu - 0.36) / 0.173)
+        arm_rx = 16.0 + 70.0 * pt
+        fa_rx = 78.0 - 60.0 * pt
+    elif lu < 0.68:
+        dx = -0.44
+        rt = _smoothstep((lu - 0.533) / 0.147)
+        arm_rx = 86.0 - 38.0 * rt
+        fa_rx = 18.0 + 42.0 * rt
+    else:
+        back_t = _smoothstep((lu - 0.68) / 0.32)
+        dx = -0.44 * (1.0 - back_t)
+        arm_rx = 48.0 * (1.0 - back_t) + 6.0 * back_t
+        fa_rx = 60.0 * (1.0 - back_t) + 16.0 * back_t
+
+    yaw = -24.0 * math.sin(math.pi * min(1.0, lu / 0.90))
+    set_rot(arm_obj, "Hips", ry=yaw)
+    set_rot(arm_obj, "Torso", ry=yaw * 0.45)
+    set_rot(arm_obj, "HeadPod", ry=yaw * 0.35)
+    set_rot(arm_obj, "RightArm", rx=arm_rx, rz=-12.0 * math.sin(math.pi * lu))
+    set_rot(arm_obj, "RightForeArm", rx=fa_rx)
+    set_rot(arm_obj, "LeftArm", rx=8.0, rz=8.0)
+    set_rot(arm_obj, "LeftForeArm", rx=18.0)
+    wheel_spin = (dx / 0.132) * (180.0 / math.pi)
+    set_rot(arm_obj, "LeftWheel", ry=wheel_spin)
+    set_rot(arm_obj, "RightWheel", ry=wheel_spin)
+    set_blink(arm_obj, 0.75 * math.exp(-((lu - 0.56) / 0.08) ** 2))
+    return 0.0, dx
+
+
+def _wduo_act6(arm_obj, lu):
+    return _pose_wave_smile(arm_obj, max(0.0, min(1.0, lu)))
+
+
+def _wrap_angle_diff(a, b):
+    return (b - a + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def _blend_wheeled_acts(arm_obj, fn_a, lu_a, fn_b, lu_b, alpha):
+    reset_pose(arm_obj)
+    lift_a, dx_a = fn_a(arm_obj, lu_a)
+    rot_a = {pb.name: Vector(pb.rotation_euler) for pb in arm_obj.pose.bones}
+    sc_a = {pb.name: Vector(pb.scale) for pb in arm_obj.pose.bones if pb.name in ("EyeL", "EyeR", "DogEyeL", "DogEyeR")}
+
+    reset_pose(arm_obj)
+    lift_b, dx_b = fn_b(arm_obj, lu_b)
+    rot_b = {pb.name: Vector(pb.rotation_euler) for pb in arm_obj.pose.bones}
+    sc_b = {pb.name: Vector(pb.scale) for pb in arm_obj.pose.bones if pb.name in ("EyeL", "EyeR", "DogEyeL", "DogEyeR")}
+
+    s = _smoothstep(alpha)
+    reset_pose(arm_obj)
+    for bn, ea in rot_a.items():
+        eb = rot_b[bn]
+        if bn in ("Hips", "LeftWheel", "RightWheel"):
+            ry = ea.y + _wrap_angle_diff(ea.y, eb.y) * s
+            arm_obj.pose.bones[bn].rotation_euler = (
+                ea.x + (eb.x - ea.x) * s,
+                ry,
+                ea.z + (eb.z - ea.z) * s,
+            )
+        else:
+            arm_obj.pose.bones[bn].rotation_euler = ea.lerp(eb, s)
+    for bn, sa in sc_a.items():
+        arm_obj.pose.bones[bn].scale = sa.lerp(sc_b[bn], s)
+    return lift_a * (1.0 - s) + lift_b * s, dx_a * (1.0 - s) + dx_b * s
+
+
 def _pose_duo_show(arm_obj, u):
     """
-    24.0s synchronized 6-act duet ("给卡布的星光小魔术") paired with humanoid DuoShow:
-      Act 1 [0.000, 0.1875]  (0.0-4.5s) : Watch 奇仔's Spider-Man crouch & leap!
-      Act 2 [0.1875, 0.3333] (4.5-8.0s) : 元仔 360° high-speed wheel drift spin!
-      Act 3 [0.3333, 0.5000] (8.0-12.0s): 元仔 charges & tosses starlight orb to 奇仔!
-      Act 4 [0.5000, 0.7083] (12.0-17.0s): Watch 奇仔's Starlight Butterfly Burst!
-      Act 5 [0.7083, 0.8333] (17.0-20.0s): Roll inward -0.44m -> Right-hand fist bump at u=0.775 -> roll back!
-      Act 6 [0.8333, 1.0000] (20.0-24.0s): Cheerful overhead wave & happy squint blink finale!
+    24.0s synchronized 6-act duet ("给卡布的星光小魔术") paired with humanoid DuoShow.
+    Smooth cross-fade blend windows (half_w=0.014, ±0.336s) across ALL 5 act boundaries!
     """
-    dx = 0.0
-    if u < 0.1875:
-        lu = u / 0.1875
-        admire = math.sin(math.pi * lu)
-        set_rot(arm_obj, "Hips", rx=3.0 * (1.0 - admire), ry=-18.0)
-        set_rot(arm_obj, "Torso", rx=4.0 - 8.0 * admire, ry=-12.0)
-        set_rot(arm_obj, "HeadPod", rx=6.0 - 20.0 * admire, ry=-12.0)
-        set_rot(arm_obj, "LeftArm", rx=10.0, rz=10.0)
-        set_rot(arm_obj, "LeftForeArm", rx=22.0)
-        set_rot(arm_obj, "RightArm", rx=10.0, rz=-10.0)
-        set_rot(arm_obj, "RightForeArm", rx=22.0)
-        set_blink(arm_obj, math.exp(-((lu - 0.75) / 0.06) ** 2) * 0.7)
-    elif u < 0.3333:
-        lu = (u - 0.1875) / (0.3333 - 0.1875)
-        _pose_spin_drift(arm_obj, lu)
-    elif u < 0.5000:
-        lu = (u - 0.3333) / (0.5000 - 0.3333)
-        _pose_orb_toss(arm_obj, lu)
-    elif u < 0.7083:
-        lu = (u - 0.5000) / (0.7083 - 0.5000)
-        bounce = math.sin(2.0 * math.pi * 2.5 * lu)
-        set_rot(arm_obj, "Hips", rx=3.0 * max(0.0, bounce), ry=-14.0)
-        set_rot(arm_obj, "Torso", rx=-5.0 * math.sin(math.pi * lu), ry=-10.0)
-        set_rot(arm_obj, "HeadPod", rx=-14.0 * math.sin(math.pi * lu), ry=-10.0 + 18.0 * math.sin(2.0 * math.pi * lu))
-        set_rot(arm_obj, "LeftArm", rx=12.0 + 12.0 * math.sin(math.pi * lu), rz=22.0 * math.sin(math.pi * lu) + 6.0)
-        set_rot(arm_obj, "LeftForeArm", rx=28.0)
-        set_rot(arm_obj, "RightArm", rx=12.0 + 12.0 * math.sin(math.pi * lu), rz=-22.0 * math.sin(math.pi * lu) - 6.0)
-        set_rot(arm_obj, "RightForeArm", rx=28.0)
-        set_blink(arm_obj, 0.7 * math.exp(-((lu - 0.65) / 0.12) ** 2))
-        for side in ("Left", "Right"):
-            set_rot(arm_obj, f"{side}Hip", rx=8.0 * max(0.0, bounce))
-            set_rot(arm_obj, f"{side}Knee", rx=-14.0 * max(0.0, bounce))
-    elif u < 0.8333:
-        # Act 5: Roll inward -0.44m -> Right-hand (-X) punch bump at exact u = 0.775 -> recoil -> roll back!
-        lu = (u - 0.7083) / (0.8333 - 0.7083)  # bump at lu = 0.533
-        if lu < 0.36:
-            move_t = _smoothstep(lu / 0.36)
-            dx = -0.44 * move_t
-            arm_rx = 16.0 * move_t
-            fa_rx = 30.0 + 48.0 * move_t
-        elif lu < 0.533:
-            dx = -0.44
-            pt = _smoothstep((lu - 0.36) / 0.173)
-            arm_rx = 16.0 + 70.0 * pt
-            fa_rx = 78.0 - 60.0 * pt
-        elif lu < 0.68:
-            dx = -0.44
-            rt = _smoothstep((lu - 0.533) / 0.147)
-            arm_rx = 86.0 - 38.0 * rt
-            fa_rx = 18.0 + 42.0 * rt
-        else:
-            back_t = _smoothstep((lu - 0.68) / 0.32)
-            dx = -0.44 * (1.0 - back_t)
-            arm_rx = 48.0 * (1.0 - back_t) + 6.0 * back_t
-            fa_rx = 60.0 * (1.0 - back_t) + 16.0 * back_t
+    bounds = (0.0, 0.1875, 0.3333, 0.5000, 0.7083, 0.8333, 1.0000)
+    fns = (_wduo_act1, _wduo_act2, _wduo_act3, _wduo_act4, _wduo_act5, _wduo_act6)
+    half_w = 0.014
 
-        yaw = -24.0 * math.sin(math.pi * min(1.0, lu / 0.90))
-        set_rot(arm_obj, "Hips", ry=yaw)
-        set_rot(arm_obj, "Torso", ry=yaw * 0.45)
-        set_rot(arm_obj, "HeadPod", ry=yaw * 0.35)
-        # Anatomical Right arm (-X side) faces 奇仔 directly for the bump!
-        set_rot(arm_obj, "RightArm", rx=arm_rx, rz=-12.0 * math.sin(math.pi * lu))
-        set_rot(arm_obj, "RightForeArm", rx=fa_rx)
-        set_rot(arm_obj, "LeftArm", rx=8.0, rz=8.0)
-        set_rot(arm_obj, "LeftForeArm", rx=18.0)
-        wheel_spin = (dx / 0.132) * (180.0 / math.pi)
-        set_rot(arm_obj, "LeftWheel", ry=wheel_spin)
-        set_rot(arm_obj, "RightWheel", ry=wheel_spin)
-        set_blink(arm_obj, 0.75 * math.exp(-((lu - 0.56) / 0.08) ** 2))
-    else:
-        lu = (u - 0.8333) / (1.0000 - 0.8333)
-        _pose_wave_smile(arm_obj, lu)
-    return 0.0, dx
+    for idx in range(len(fns) - 1):
+        b = bounds[idx + 1]
+        if (b - half_w) <= u <= (b + half_w):
+            lu_a = (u - bounds[idx]) / (b - bounds[idx])
+            lu_b = (u - b) / (bounds[idx + 2] - b)
+            alpha = (u - (b - half_w)) / (2.0 * half_w)
+            return _blend_wheeled_acts(arm_obj, fns[idx], lu_a, fns[idx + 1], lu_b, alpha)
+
+    for idx, fn in enumerate(fns):
+        if u < bounds[idx + 1] or idx == len(fns) - 1:
+            lu = (u - bounds[idx]) / (bounds[idx + 1] - bounds[idx])
+            return fn(arm_obj, lu)
+    return 0.0, 0.0
 
 
 # Calibrated dog stance angles populated by calibrate_dog_stance_angles()
@@ -1270,6 +1492,542 @@ def _pose_to_biped(arm_obj, u):
     return 0.0, 0.0
 
 
+# ---------------------------------------------------------------------------
+# Scheme A: 4-Wheel Low-Slung Car/Rover Stance & Calibration
+# ---------------------------------------------------------------------------
+
+WHEEL_RATIO_R_TO_F = 0.132 / 0.098  # rear/front tread speed matching
+
+CAR_STANCE = {
+    "hips_rx": 26.0,
+    "torso_rx": 64.0,
+    "head_rx": -86.0,
+    "hip_rx": 56.0,
+    "knee_rx": -88.0,
+    "arm_rx": 92.0,     # calibrated analytically by calibrate_car_stance_angles()
+    "arm_rz": -14.0,
+    "fa_rx": 22.0,
+    "hand_rx": -78.0,   # paw tucked cleanly under forearm as front skid guard
+    "deploy_rx": 168.0,
+}
+
+
+def align_front_wheel_upright(arm_obj, side, steer_deg=0.0, blend=1.0):
+    """Analytically keep FrontWheelSteer kingpin strictly vertical (+Z) with 0° camber."""
+    steer_pb = arm_obj.pose.bones[f"{side}FrontWheelSteer"]
+    if blend <= 0.001:
+        steer_pb.rotation_euler = (0.0, 0.0, 0.0)
+        return
+    dep_pb = arm_obj.pose.bones[f"{side}FrontWheelDeploy"]
+    bpy.context.view_layer.update()
+
+    arm_r = arm_obj.matrix_world.to_3x3()
+    parent_curr_w = (arm_r @ dep_pb.matrix.to_3x3()).normalized()
+    rel_rest = (
+        steer_pb.bone.parent.matrix_local.to_3x3().normalized().transposed()
+        @ steer_pb.bone.matrix_local.to_3x3().normalized()
+    )
+    steer_rest_w = (arm_r @ steer_pb.bone.matrix_local.to_3x3()).normalized()
+    target_w = Matrix.Rotation(math.radians(steer_deg), 3, "Z") @ steer_rest_w
+    local_mat = (parent_curr_w @ rel_rest).normalized().transposed() @ target_w
+    q_target = local_mat.to_quaternion().normalized()
+    if q_target.w < 0.0:
+        q_target = -q_target
+    q_out = Quaternion((1.0, 0.0, 0.0, 0.0)).slerp(q_target, max(0.0, min(1.0, blend)))
+    steer_pb.rotation_euler = q_out.to_euler("XYZ")
+
+
+def _apply_car_stance_pose(
+    arm_obj,
+    fold=1.0,
+    deploy=1.0,
+    hips_ry=0.0,
+    hips_rz=0.0,
+    torso_rx_extra=0.0,
+    torso_rz=0.0,
+    head_rx_extra=0.0,
+    head_ry=0.0,
+    head_rz=0.0,
+    hip_extra=0.0,
+    knee_extra=0.0,
+    arm_extra=0.0,
+    fa_extra=0.0,
+    hand_extra=0.0,
+    steer_l_deg=0.0,
+    steer_r_deg=0.0,
+    rear_spin_l=0.0,
+    rear_spin_r=0.0,
+    front_spin_l=0.0,
+    front_spin_r=0.0,
+):
+    c = CAR_STANCE
+    set_rot(arm_obj, "Hips", rx=c["hips_rx"] * fold, ry=hips_ry, rz=hips_rz)
+    set_rot(arm_obj, "Torso", rx=(c["torso_rx"] + torso_rx_extra) * fold, rz=torso_rz)
+    set_rot(arm_obj, "HeadPod", rx=c["head_rx"] * fold + head_rx_extra, ry=head_ry, rz=head_rz)
+
+    set_rot(arm_obj, "LeftHip", rx=(c["hip_rx"] + hip_extra) * fold)
+    set_rot(arm_obj, "RightHip", rx=(c["hip_rx"] + hip_extra) * fold)
+    set_rot(arm_obj, "LeftKnee", rx=(c["knee_rx"] + knee_extra) * fold)
+    set_rot(arm_obj, "RightKnee", rx=(c["knee_rx"] + knee_extra) * fold)
+
+    set_rot(arm_obj, "LeftArm", rx=(c["arm_rx"] + arm_extra) * fold, rz=+c["arm_rz"] * fold)
+    set_rot(arm_obj, "RightArm", rx=(c["arm_rx"] + arm_extra) * fold, rz=-c["arm_rz"] * fold)
+    set_rot(arm_obj, "LeftForeArm", rx=(c["fa_rx"] + fa_extra) * fold)
+    set_rot(arm_obj, "RightForeArm", rx=(c["fa_rx"] + fa_extra) * fold)
+
+    paw_fold = deploy
+    set_rot(arm_obj, "LeftHand", rx=(c["hand_rx"] + hand_extra) * paw_fold)
+    set_rot(arm_obj, "RightHand", rx=(c["hand_rx"] + hand_extra) * paw_fold)
+
+    set_rot(arm_obj, "LeftFrontWheelDeploy", rx=c["deploy_rx"] * deploy)
+    set_rot(arm_obj, "RightFrontWheelDeploy", rx=c["deploy_rx"] * deploy)
+
+    align_front_wheel_upright(arm_obj, "Left", steer_deg=steer_l_deg, blend=deploy)
+    align_front_wheel_upright(arm_obj, "Right", steer_deg=steer_r_deg, blend=deploy)
+
+    set_rot(arm_obj, "LeftWheel", ry=rear_spin_l)
+    set_rot(arm_obj, "RightWheel", ry=rear_spin_r)
+    set_rot(arm_obj, "LeftFrontWheel", ry=front_spin_l)
+    set_rot(arm_obj, "RightFrontWheel", ry=front_spin_r)
+
+
+def calibrate_car_stance_angles(arm_obj):
+    """Exact bisection + fallback sweep solving arm_rx so front and rear tires sit flush on Z=0.000."""
+    lo, hi = 55.0, 135.0
+    fw_z = 0.0
+    rw_z = 0.0
+    for _ in range(18):
+        mid = 0.5 * (lo + hi)
+        CAR_STANCE["arm_rx"] = mid
+        reset_pose(arm_obj)
+        _apply_car_stance_pose(arm_obj, fold=1.0, deploy=1.0)
+        bpy.context.view_layer.update()
+        fw_z = compute_lowest_z(("FrontWheel_Tire_Left", "FrontWheel_Tire_Right"))
+        rw_z = compute_lowest_z(("Wheel_Tire_Left", "Wheel_Tire_Right"))
+        if fw_z > rw_z:
+            hi = mid
+        else:
+            lo = mid
+    if abs(fw_z - rw_z) > 0.004:
+        best_a, best_d, best_fw, best_rw = CAR_STANCE["arm_rx"], 1e9, fw_z, rw_z
+        for a in np.linspace(45.0, 145.0, 101):
+            CAR_STANCE["arm_rx"] = float(a)
+            reset_pose(arm_obj)
+            _apply_car_stance_pose(arm_obj, fold=1.0, deploy=1.0)
+            bpy.context.view_layer.update()
+            fz = compute_lowest_z(("FrontWheel_Tire_Left", "FrontWheel_Tire_Right"))
+            rz = compute_lowest_z(("Wheel_Tire_Left", "Wheel_Tire_Right"))
+            d = abs(fz - rz)
+            if d < best_d:
+                best_d, best_a, best_fw, best_rw = d, float(a), fz, rz
+        CAR_STANCE["arm_rx"] = best_a
+        fw_z, rw_z = best_fw, best_rw
+
+    reset_pose(arm_obj)
+    _apply_car_stance_pose(arm_obj, fold=1.0, deploy=1.0)
+    bpy.context.view_layer.update()
+    paw_z = compute_lowest_z(("Hand_PawPad_Left", "Hand_PawPad_Right"))
+    fw_z = compute_lowest_z(("FrontWheel_Tire_Left", "FrontWheel_Tire_Right"))
+    rw_z = compute_lowest_z(("Wheel_Tire_Left", "Wheel_Tire_Right"))
+    diff_mm = abs(fw_z - rw_z) * 1000.0
+    paw_clearance_mm = (paw_z - fw_z) * 1000.0
+    print(f"  [CarCalib] arm_rx={CAR_STANCE['arm_rx']:.2f}deg fw_z={fw_z:.4f} rw_z={rw_z:.4f} diff={diff_mm:.2f}mm paw_clear={paw_clearance_mm:.1f}mm")
+    assert diff_mm < 3.5, f"Car 4-wheel grounding diff too large: {diff_mm:.2f}mm"
+    assert paw_clearance_mm > 20.0, f"Car tucked paw clearance too small: {paw_clearance_mm:.1f}mm"
+    reset_pose(arm_obj)
+
+
+# ---------------------------------------------------------------------------
+# New Biped, Dog & 4-Wheel Car Animations (11 New Clips)
+# ---------------------------------------------------------------------------
+
+def _pose_wheel_hop(arm_obj, u):
+    # Springy crouch -> Earth-gravity ballistic hop (H=0.24m) -> damped landing dip -> happy blink!
+    lift = 0.0
+    if u < 0.28:
+        t = _smoothstep(u / 0.28)
+        squat = t
+        air = 0.0
+        wheel_spin = -18.0 * t
+        blink = 0.0
+    elif u < 0.60:
+        p = (u - 0.28) / 0.32
+        lift = 4.0 * 0.24 * p * (1.0 - p)
+        squat = -0.35 * math.sin(math.pi * p)
+        air = math.sin(math.pi * p)
+        wheel_spin = 180.0 * p
+        blink = 0.45 * math.exp(-((p - 0.5) / 0.16) ** 2)
+    elif u < 0.82:
+        t = (u - 0.60) / 0.22
+        squat = (1.0 - (1.0 - t) ** 2.2) * (1.0 - t) * 2.1
+        air = 0.0
+        wheel_spin = 180.0 + 25.0 * (1.0 - t)
+        blink = 0.0
+    else:
+        t = _smoothstep((u - 0.82) / 0.18)
+        squat = -0.10 * math.sin(math.pi * t)
+        air = 0.0
+        wheel_spin = 180.0
+        blink = math.exp(-((u - 0.90) / 0.03) ** 2)
+
+    set_rot(arm_obj, "Hips", rx=4.0 * max(0.0, squat))
+    set_rot(arm_obj, "Torso", rx=9.0 * max(0.0, squat) - 6.0 * air)
+    set_rot(arm_obj, "HeadPod", rx=-5.0 * squat - 8.0 * air)
+    set_blink(arm_obj, blink)
+
+    for side, sgn in (("Left", +1.0), ("Right", -1.0)):
+        set_rot(arm_obj, f"{side}Arm", rx=14.0 * max(0.0, squat) - 10.0 * air, rz=sgn * (12.0 + 36.0 * air + 10.0 * max(0.0, squat)))
+        set_rot(arm_obj, f"{side}ForeArm", rx=24.0 + 26.0 * air + 16.0 * max(0.0, squat))
+        set_rot(arm_obj, f"{side}Hip", rx=22.0 * squat - 10.0 * air)
+        set_rot(arm_obj, f"{side}Knee", rx=-38.0 * squat + 18.0 * air)
+        set_rot(arm_obj, f"{side}Wheel", ry=wheel_spin)
+    return lift, 0.0
+
+
+def _pose_salute_bow(arm_obj, u):
+    # Graceful forward bow (u: 0..0.52) -> upright crisp futuristic salute (u: 0.52..0.88) -> settle
+    if u < 0.24:
+        bow = _smoothstep(u / 0.24)
+        sal = 0.0
+    elif u < 0.42:
+        bow = 1.0
+        sal = 0.0
+    elif u < 0.56:
+        t = _smoothstep((u - 0.42) / 0.14)
+        bow = 1.0 - t
+        sal = t
+    elif u < 0.84:
+        bow = 0.0
+        sal = 1.0
+    else:
+        bow = 0.0
+        sal = 1.0 - _smoothstep((u - 0.84) / 0.16)
+
+    blink = max(
+        0.85 * math.exp(-((u - 0.34) / 0.07) ** 2),
+        0.72 * math.exp(-((u - 0.72) / 0.04) ** 2),
+    )
+    set_rot(arm_obj, "Hips", rx=6.0 * bow, ry=-8.0 * bow + 4.0 * sal)
+    set_rot(arm_obj, "Torso", rx=26.0 * bow - 3.0 * sal, ry=-4.0 * bow)
+    set_rot(arm_obj, "HeadPod", rx=14.0 * bow - 6.0 * sal, rz=-6.0 * sal)
+    set_blink(arm_obj, blink)
+
+    # Right arm sweeps gracefully across chest during bow, holds calm at side during salute
+    set_rot(arm_obj, "RightArm", rx=38.0 * bow + 8.0 * sal, ry=34.0 * bow, rz=-16.0 * bow - 8.0 * sal)
+    set_rot(arm_obj, "RightForeArm", rx=74.0 * bow + 16.0 * sal)
+
+    # Left arm opens gently on bow, then snaps cleanly into crisp temple salute!
+    set_rot(arm_obj, "LeftArm", rx=10.0 * bow + 58.0 * sal, ry=-24.0 * sal, rz=26.0 * bow + 72.0 * sal)
+    set_rot(arm_obj, "LeftForeArm", rx=18.0 * bow + 92.0 * sal)
+    set_rot(arm_obj, "LeftHand", rx=-14.0 * sal, rz=-12.0 * sal)
+
+    for side in ("Left", "Right"):
+        set_rot(arm_obj, f"{side}Hip", rx=8.0 * bow)
+        set_rot(arm_obj, f"{side}Knee", rx=-14.0 * bow)
+    return 0.0, 0.0
+
+
+def _pose_dog_sit_shake(arm_obj, u):
+    # Sit back on rear wheels, left front paw planted, right front paw lifts & shakes 3 times!
+    if u < 0.22:
+        sit = _smoothstep(u / 0.22)
+        wave = 0.0
+    elif u < 0.78:
+        sit = 1.0
+        wt = (u - 0.22) / 0.56
+        wave = math.sin(2.0 * math.pi * 3.0 * wt)
+    else:
+        sit = 1.0 - _smoothstep((u - 0.78) / 0.22)
+        wave = 0.0
+
+    blink = max(
+        math.exp(-((u - 0.36) / 0.03) ** 2),
+        math.exp(-((u - 0.68) / 0.03) ** 2),
+    )
+    _apply_dog_fold_pose(
+        arm_obj,
+        1.0,
+        torso_rx_extra=-34.0 * sit,
+        head_rx_extra=32.0 * sit,
+        head_ry=-12.0 * sit,
+        head_rz=10.0 * sit + 5.0 * wave * sit,
+        hip_extra=12.0 * sit,
+        knee_extra=-18.0 * sit,
+        arm_l_extra=(-18.0 * sit, 0.0, 0.0),
+        fa_l_extra=14.0 * sit,
+        arm_r_extra=(24.0 * sit + 8.0 * wave * sit, 0.0, 0.0),
+        fa_r_extra=34.0 * sit + 22.0 * wave * sit,
+        hand_r_extra=24.0 * wave * sit,
+    )
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, blink)
+    return 0.0, 0.0
+
+
+def _pose_dog_play_bow(arm_obj, u):
+    # Cute puppy play-bow: drop front shoulders low, lift & wag rear haunches playfully!
+    if u < 0.24:
+        env = _smoothstep(u / 0.24)
+        wag = 0.0
+    elif u < 0.76:
+        env = 1.0
+        wag = math.sin(2.0 * math.pi * 2.5 * (u - 0.24) / 0.52)
+    else:
+        env = 1.0 - _smoothstep((u - 0.76) / 0.24)
+        wag = 0.0
+
+    _apply_dog_fold_pose(
+        arm_obj,
+        1.0,
+        torso_rx_extra=18.0 * env,
+        head_rx_extra=-30.0 * env,
+        head_rz=8.0 * wag * env,
+        hip_extra=-10.0 * env,
+        knee_extra=14.0 * env,
+        arm_l_extra=(-18.0 * env, 0.0, 8.0 * env),
+        arm_r_extra=(-18.0 * env, 0.0, -8.0 * env),
+        fa_l_extra=34.0 * env,
+        fa_r_extra=34.0 * env,
+        hand_l_extra=-16.0 * env,
+        hand_r_extra=-16.0 * env,
+    )
+    hips_pb = arm_obj.pose.bones["Hips"]
+    hips_pb.rotation_euler.y = math.radians(10.0 * wag * env)
+    hips_pb.rotation_euler.z = math.radians(6.0 * wag * env)
+    blink = 0.85 * math.exp(-((u - 0.50) / 0.08) ** 2)
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, blink)
+    return 0.0, 0.0
+
+
+def _pose_to_car(arm_obj, u):
+    # Crouch -> fold body into low-slung car stance -> deploy front wheels -> steer check & eye transfer!
+    fold = _smoothstep((u - 0.06) / 0.60)
+    deploy = _smoothstep((u - 0.34) / 0.44)
+    settle = math.sin(math.pi * max(0.0, (u - 0.78) / 0.16)) * -2.8
+    steer = 18.0 * math.sin(2.0 * math.pi * max(0.0, min(1.0, (u - 0.80) / 0.18)))
+
+    _apply_car_stance_pose(
+        arm_obj,
+        fold=fold,
+        deploy=deploy,
+        torso_rx_extra=settle,
+        head_rx_extra=-3.0 * settle,
+        steer_l_deg=steer,
+        steer_r_deg=steer,
+        rear_spin_l=48.0 * fold,
+        rear_spin_r=48.0 * fold,
+        front_spin_l=48.0 * WHEEL_RATIO_R_TO_F * deploy,
+        front_spin_r=48.0 * WHEEL_RATIO_R_TO_F * deploy,
+    )
+    # 0.3s cyan eye transfer across u in [0.50, 0.70]
+    if u < 0.50:
+        set_chest_eyes(arm_obj, 1.0, 0.0)
+        set_dog_eyes(arm_obj, 0.0, 0.0)
+    elif u < 0.70:
+        t = (u - 0.50) / 0.20
+        set_chest_eyes(arm_obj, 1.0 - t, 0.0)
+        set_dog_eyes(arm_obj, t, 0.0)
+    else:
+        blink = math.exp(-((u - 0.90) / 0.03) ** 2)
+        set_chest_eyes(arm_obj, 0.0, 0.0)
+        set_dog_eyes(arm_obj, 1.0, blink)
+    return 0.0, 0.0
+
+
+def _pose_car_to_biped(arm_obj, u):
+    # Retract front wheels onto gauntlets -> rise upright -> reverse eye transfer -> blink settle!
+    deploy = 1.0 - _smoothstep((u - 0.06) / 0.40)
+    fold = 1.0 - _smoothstep((u - 0.22) / 0.62)
+    settle = math.sin(math.pi * max(0.0, (u - 0.84) / 0.16)) * -2.2
+
+    _apply_car_stance_pose(
+        arm_obj,
+        fold=fold,
+        deploy=deploy,
+        torso_rx_extra=settle,
+        rear_spin_l=-48.0 * (1.0 - fold),
+        rear_spin_r=-48.0 * (1.0 - fold),
+    )
+    if u < 0.30:
+        set_dog_eyes(arm_obj, 1.0, 0.0)
+        set_chest_eyes(arm_obj, 0.0, 0.0)
+    elif u < 0.50:
+        t = (u - 0.30) / 0.20
+        set_dog_eyes(arm_obj, 1.0 - t, 0.0)
+        set_chest_eyes(arm_obj, t, 0.0)
+    else:
+        blink = math.exp(-((u - 0.90) / 0.03) ** 2)
+        set_dog_eyes(arm_obj, 0.0, 0.0)
+        set_chest_eyes(arm_obj, 1.0, blink)
+    return 0.0, 0.0
+
+
+def _lerp_dog_car(arm_obj, t, deploy, arm_lift=0.0, steer=0.0, torso_extra=0.0):
+    d, c = DOG_STANCE, CAR_STANCE
+    def lv(k):
+        return d[k] * (1.0 - t) + c[k] * t
+
+    set_rot(arm_obj, "Hips", rx=lv("hips_rx"))
+    set_rot(arm_obj, "Torso", rx=lv("torso_rx") + torso_extra)
+    set_rot(arm_obj, "HeadPod", rx=lv("head_rx") - 2.0 * torso_extra)
+    set_rot(arm_obj, "LeftHip", rx=lv("hip_rx"))
+    set_rot(arm_obj, "RightHip", rx=lv("hip_rx"))
+    set_rot(arm_obj, "LeftKnee", rx=lv("knee_rx"))
+    set_rot(arm_obj, "RightKnee", rx=lv("knee_rx"))
+
+    l_arm = lv("arm_rx") + arm_lift
+    l_fa = lv("fa_rx")
+    set_rot(arm_obj, "LeftArm", rx=l_arm, rz=+lv("arm_rz"))
+    set_rot(arm_obj, "RightArm", rx=l_arm, rz=-lv("arm_rz"))
+    set_rot(arm_obj, "LeftForeArm", rx=l_fa)
+    set_rot(arm_obj, "RightForeArm", rx=l_fa)
+
+    # Paw stays flat in dog stance, tucks smoothly under forearm as front wheel deploys
+    dog_hand = (d["hips_rx"] + d["torso_rx"]) - d["arm_rx"] - d["fa_rx"]
+    hand_rx = dog_hand * (1.0 - deploy) + c["hand_rx"] * deploy
+    set_rot(arm_obj, "LeftHand", rx=hand_rx)
+    set_rot(arm_obj, "RightHand", rx=hand_rx)
+
+    set_rot(arm_obj, "LeftFrontWheelDeploy", rx=c["deploy_rx"] * deploy)
+    set_rot(arm_obj, "RightFrontWheelDeploy", rx=c["deploy_rx"] * deploy)
+    align_front_wheel_upright(arm_obj, "Left", steer_deg=steer, blend=deploy)
+    align_front_wheel_upright(arm_obj, "Right", steer_deg=steer, blend=deploy)
+
+    # HeadPod eyes stay continuously lit across Dog <-> Car morph!
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, 0.0)
+
+
+def _pose_dog_to_car(arm_obj, u):
+    t = _smoothstep(u)
+    deploy = _smoothstep((u - 0.14) / 0.56)
+    arm_lift = -10.0 * math.sin(math.pi * _smoothstep((u - 0.12) / 0.58))
+    settle = math.sin(math.pi * max(0.0, (u - 0.72) / 0.24)) * -2.6
+    steer = 14.0 * math.sin(2.0 * math.pi * max(0.0, min(1.0, (u - 0.74) / 0.24)))
+    _lerp_dog_car(arm_obj, t, deploy, arm_lift=arm_lift, steer=steer, torso_extra=settle)
+    return 0.0, 0.0
+
+
+def _pose_car_to_dog(arm_obj, u):
+    t = 1.0 - _smoothstep(u)
+    deploy = 1.0 - _smoothstep((u - 0.08) / 0.52)
+    arm_lift = -10.0 * math.sin(math.pi * _smoothstep((u - 0.08) / 0.54))
+    settle = math.sin(math.pi * max(0.0, (u - 0.78) / 0.22)) * -2.0
+    _lerp_dog_car(arm_obj, t, deploy, arm_lift=arm_lift, steer=0.0, torso_extra=settle)
+    return 0.0, 0.0
+
+
+def _pose_car_idle(arm_obj, u):
+    # Low-slung 4-wheel stance with subtle engine-idle breathing + steering self-test (+22/-22/0)!
+    w = 2.0 * math.pi * u
+    breath = math.sin(2.0 * w)
+    # Steering self-test across u in [0.16, 0.72]
+    if 0.16 <= u <= 0.72:
+        st = (u - 0.16) / 0.56
+        steer = 22.0 * math.sin(2.0 * math.pi * st)
+    else:
+        steer = 0.0
+    roll = -steer * 0.10
+
+    _apply_car_stance_pose(
+        arm_obj,
+        fold=1.0,
+        deploy=1.0,
+        torso_rx_extra=1.1 * breath,
+        torso_rz=roll,
+        head_rx_extra=-1.6 * breath,
+        head_ry=12.0 * math.sin(w) + steer * 0.35,
+        hip_extra=1.2 * breath,
+        knee_extra=-2.0 * breath,
+        steer_l_deg=steer,
+        steer_r_deg=steer,
+    )
+    blink = max(
+        math.exp(-((u - 0.42) / 0.025) ** 2),
+        math.exp(-((u - 0.84) / 0.025) ** 2),
+    )
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, blink)
+    return 0.0, 0.0
+
+
+def _pose_car_cruise(arm_obj, u):
+    # High-speed synchronized 4-wheel rolling with road-ripple suspension micro-bounce!
+    w = 2.0 * math.pi * u
+    ripple = math.sin(2.0 * w)
+    rear_spin = 720.0 * u
+    front_spin = rear_spin * WHEEL_RATIO_R_TO_F
+
+    _apply_car_stance_pose(
+        arm_obj,
+        fold=1.0,
+        deploy=1.0,
+        torso_rx_extra=1.8 + 1.4 * ripple,
+        head_rx_extra=-6.0 - 1.5 * ripple,
+        hip_extra=1.8 * ripple,
+        knee_extra=-2.8 * ripple,
+        rear_spin_l=rear_spin,
+        rear_spin_r=rear_spin,
+        front_spin_l=front_spin,
+        front_spin_r=front_spin,
+    )
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, 0.0)
+    return 0.0, 0.0
+
+
+def _pose_car_drift(arm_obj, u):
+    # Sharp entry turn-in -> blazing 360° fishtail burnout drift -> crisp snap-straight exit!
+    if u < 0.18:
+        t = _smoothstep(u / 0.18)
+        yaw = -18.0 * t
+        steer = 24.0 * t
+        roll = 6.5 * t
+        squat = 1.0 * t
+        burn_t = 0.12 * t
+    elif u < 0.78:
+        t = _smoothstep((u - 0.18) / 0.60)
+        yaw = -18.0 + 378.0 * t
+        steer = -24.0 * math.sin(math.pi * min(1.0, t * 1.12))
+        roll = -9.0 * math.sin(math.pi * t)
+        squat = 1.0 - 0.25 * math.sin(math.pi * t)
+        burn_t = 0.12 + 0.82 * t
+    else:
+        t = _smoothstep((u - 0.78) / 0.22)
+        yaw = 360.0
+        steer = 6.0 * math.sin(math.pi * t)
+        roll = 3.0 * math.sin(math.pi * t) * (1.0 - t)
+        squat = 0.75 * (1.0 - t)
+        burn_t = 0.94 + 0.06 * t
+
+    rear_spin = 1080.0 * burn_t
+    front_spin = 720.0 * burn_t * WHEEL_RATIO_R_TO_F
+
+    _apply_car_stance_pose(
+        arm_obj,
+        fold=1.0,
+        deploy=1.0,
+        hips_ry=yaw,
+        hips_rz=roll * 0.45,
+        torso_rx_extra=4.0 * squat,
+        torso_rz=roll * 0.65,
+        head_rx_extra=-6.0 * squat,
+        head_ry=-steer * 0.7,
+        hip_extra=5.0 * squat,
+        knee_extra=-8.0 * squat,
+        steer_l_deg=steer,
+        steer_r_deg=steer,
+        rear_spin_l=rear_spin,
+        rear_spin_r=rear_spin,
+        front_spin_l=front_spin,
+        front_spin_r=front_spin,
+    )
+    set_chest_eyes(arm_obj, 0.0, 0.0)
+    set_dog_eyes(arm_obj, 1.0, 0.25 * math.sin(math.pi * max(0.0, min(1.0, (u - 0.18) / 0.60))))
+    return 0.0, 0.0
+
+
 def bake_animations(arm_obj):
     if arm_obj.animation_data is None:
         arm_obj.animation_data_create()
@@ -1279,17 +2037,35 @@ def bake_animations(arm_obj):
     scene.render.fps = 30
     ground_wheels = ("Wheel_Tire_Left", "Wheel_Tire_Right")
     ground_all = ("Wheel_Tire_Left", "Wheel_Tire_Right", "Hand_PawPad_Left", "Hand_PawPad_Right")
+    ground_car = ("Wheel_Tire_Left", "Wheel_Tire_Right", "FrontWheel_Tire_Left", "FrontWheel_Tire_Right")
+    ground_all_6 = (
+        "Wheel_Tire_Left", "Wheel_Tire_Right",
+        "FrontWheel_Tire_Left", "FrontWheel_Tire_Right",
+        "Hand_PawPad_Left", "Hand_PawPad_Right",
+    )
+    ground_dog_sit = ("Wheel_Tire_Left", "Wheel_Tire_Right", "Hand_PawPad_Left")
 
     clip_specs = [
         ("Idle", 120, _pose_idle, ground_wheels),
         ("SpinDrift", 105, _pose_spin_drift, ground_wheels),
         ("OrbToss", 120, _pose_orb_toss, ground_wheels),
         ("WaveSmile", 90, _pose_wave_smile, ground_wheels),
+        ("WheelHop", 60, _pose_wheel_hop, ground_wheels),
+        ("SaluteBow", 96, _pose_salute_bow, ground_wheels),
         ("DuoShow", 720, _pose_duo_show, ground_wheels),
         ("ToDog", 66, _pose_to_dog, ground_all),
         ("DogIdle", 120, _pose_dog_idle, ground_all),
         ("DogTrot", 36, _pose_dog_trot, ground_all),
+        ("DogSitShake", 105, _pose_dog_sit_shake, ground_dog_sit),
+        ("DogPlayBow", 96, _pose_dog_play_bow, ground_all),
         ("ToBiped", 66, _pose_to_biped, ground_all),
+        ("ToCar", 72, _pose_to_car, ground_all_6),
+        ("CarToBiped", 72, _pose_car_to_biped, ground_all_6),
+        ("DogToCar", 54, _pose_dog_to_car, ground_all_6),
+        ("CarToDog", 54, _pose_car_to_dog, ground_all_6),
+        ("CarIdle", 120, _pose_car_idle, ground_car),
+        ("CarCruise", 36, _pose_car_cruise, ground_car),
+        ("CarDrift", 96, _pose_car_drift, ground_car),
     ]
 
     for clip_name, n_frames, pose_fn, g_meshes in clip_specs:
@@ -1566,6 +2342,86 @@ def render_and_verify(arm_obj):
     dim.save()
     print(f"  [DogMorphSheet] Saved {d_out}")
 
+    # 5. 2x2 Car-Morph Verification Sheet (ToCar_Mid, CarIdle_3q steered, CarIdle_Side, CarDrift_Mid)
+    csheet = np.full((ptile * 2, ptile * 2, 4), 1.0, dtype=np.float32)
+    ground_car = ("Wheel_Tire_Left", "Wheel_Tire_Right", "FrontWheel_Tire_Left", "FrontWheel_Tire_Right")
+    ground_all_6 = ground_all + ("FrontWheel_Tire_Left", "FrontWheel_Tire_Right")
+    car_poses = [
+        ("ToCar_Mid", _pose_to_car, 0.55, (1.95, -2.15, 0.90), Vector((0.0, -0.22, 0.54)), ground_all_6),
+        ("CarIdle_3q", _pose_car_idle, 0.30, (1.68, -1.92, 0.68), Vector((0.0, -0.26, 0.36)), ground_car),
+        ("CarIdle_Side", _pose_car_idle, 0.0, (-2.35, -0.28, 0.42), Vector((0.0, -0.28, 0.34)), ground_car),
+        ("CarDrift_Mid", _pose_car_drift, 0.42, (2.25, -2.55, 0.88), Vector((0.0, -0.08, 0.34)), ground_car),
+    ]
+    for idx, (pname, fn, u, loc, aim, gset) in enumerate(car_poses):
+        reset_pose(arm_obj)
+        lift, dx = fn(arm_obj, u)
+        bpy.context.view_layer.update()
+        min_z = compute_lowest_z(gset)
+        hips = arm_obj.pose.bones["Hips"]
+        hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector((dx, 0.0, -min_z + lift))
+        bpy.context.view_layer.update()
+        cam.location = loc
+        cam.rotation_euler = (aim - cam.location).to_track_quat("-Z", "Y").to_euler()
+        tmp_p = os.path.join(VERIFY_DIR, f"_c_{pname}.png")
+        scene.render.filepath = tmp_p
+        bpy.ops.render.render(write_still=True)
+        cimg = bpy.data.images.load(tmp_p)
+        buf = np.empty(ptile * ptile * 4, dtype=np.float32)
+        cimg.pixels.foreach_get(buf)
+        row = 1 if idx < 2 else 0
+        col = idx % 2
+        csheet[row * ptile:(row + 1) * ptile, col * ptile:(col + 1) * ptile, :] = buf.reshape((ptile, ptile, 4))
+        bpy.data.images.remove(cimg)
+
+    c_out = os.path.join(VERIFY_DIR, "wheeled_car_morph_sheet.png")
+    cim = bpy.data.images.new("WheeledCarMorph", width=ptile * 2, height=ptile * 2, alpha=False)
+    cim.colorspace_settings.name = "sRGB"
+    cim.pixels.foreach_set(np.clip(csheet, 0.0, 1.0).ravel())
+    cim.filepath_raw = c_out
+    cim.file_format = "PNG"
+    cim.save()
+    print(f"  [CarMorphSheet] Saved {c_out}")
+
+    # 6. 2x2 New Motions Sheet (WheelHop_Apex, SaluteBow_Mid, DogSitShake_Mid, DogPlayBow_Mid)
+    nsheet = np.full((ptile * 2, ptile * 2, 4), 1.0, dtype=np.float32)
+    ground_wheels = ("Wheel_Tire_Left", "Wheel_Tire_Right")
+    ground_dog_sit = ("Wheel_Tire_Left", "Wheel_Tire_Right", "Hand_PawPad_Left")
+    new_poses = [
+        ("WheelHop_Apex", _pose_wheel_hop, 0.44, (2.05, -2.65, 1.15), Vector((0.0, 0.0, 0.96)), ground_wheels),
+        ("SaluteBow_Mid", _pose_salute_bow, 0.68, (1.55, -2.55, 1.16), Vector((0.0, 0.0, 0.96)), ground_wheels),
+        ("DogSitShake_Mid", _pose_dog_sit_shake, 0.48, (1.72, -1.95, 0.78), Vector((0.0, -0.22, 0.48)), ground_dog_sit),
+        ("DogPlayBow_Mid", _pose_dog_play_bow, 0.48, (1.75, -1.95, 0.70), Vector((0.0, -0.26, 0.38)), ground_all),
+    ]
+    for idx, (pname, fn, u, loc, aim, gset) in enumerate(new_poses):
+        reset_pose(arm_obj)
+        lift, dx = fn(arm_obj, u)
+        bpy.context.view_layer.update()
+        min_z = compute_lowest_z(gset)
+        hips = arm_obj.pose.bones["Hips"]
+        hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector((dx, 0.0, -min_z + lift))
+        bpy.context.view_layer.update()
+        cam.location = loc
+        cam.rotation_euler = (aim - cam.location).to_track_quat("-Z", "Y").to_euler()
+        tmp_p = os.path.join(VERIFY_DIR, f"_n_{pname}.png")
+        scene.render.filepath = tmp_p
+        bpy.ops.render.render(write_still=True)
+        nimg = bpy.data.images.load(tmp_p)
+        buf = np.empty(ptile * ptile * 4, dtype=np.float32)
+        nimg.pixels.foreach_get(buf)
+        row = 1 if idx < 2 else 0
+        col = idx % 2
+        nsheet[row * ptile:(row + 1) * ptile, col * ptile:(col + 1) * ptile, :] = buf.reshape((ptile, ptile, 4))
+        bpy.data.images.remove(nimg)
+
+    n_out = os.path.join(VERIFY_DIR, "wheeled_new_motions_sheet.png")
+    nim = bpy.data.images.new("WheeledNewMotions", width=ptile * 2, height=ptile * 2, alpha=False)
+    nim.colorspace_settings.name = "sRGB"
+    nim.pixels.foreach_set(np.clip(nsheet, 0.0, 1.0).ravel())
+    nim.filepath_raw = n_out
+    nim.file_format = "PNG"
+    nim.save()
+    print(f"  [NewMotionsSheet] Saved {n_out}")
+
     bpy.data.objects.remove(floor, do_unlink=True)
     reset_pose(arm_obj)
 
@@ -1593,6 +2449,7 @@ def main():
     attach_meshes_to_armature(arm_obj)
     verify_axes(arm_obj)
     calibrate_dog_stance_angles(arm_obj)
+    calibrate_car_stance_angles(arm_obj)
     bake_animations(arm_obj)
 
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)

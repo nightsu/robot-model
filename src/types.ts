@@ -48,6 +48,8 @@ export const BASIC_MOTION_PRESETS: Array<{ id: string | null; label: string }> =
   { id: 'Walk', label: '行走' },
   { id: 'Run', label: '奔跑' },
   { id: 'HeroLeap', label: '跃起' },
+  { id: 'Backflip', label: '后空翻' },
+  { id: 'WushuCombo', label: '武术连招' },
   { id: 'Wave', label: '挥手' },
   { id: 'HeroKneel', label: '单膝跪地' },
 ]
@@ -57,7 +59,7 @@ export const STARLIGHT_MOTION_PRESETS: Array<{ id: string; label: string; shortL
   { id: 'StarGift', label: '掌心献星', shortLabel: '✨献星' },
 ]
 
-export type WheeledForm = 'biped' | 'dog'
+export type WheeledForm = 'biped' | 'dog' | 'car'
 
 export const WHEELED_MOTION_PRESETS: Array<{ id: string | null; label: string }> = [
   { id: null, label: '静止' },
@@ -65,11 +67,21 @@ export const WHEELED_MOTION_PRESETS: Array<{ id: string | null; label: string }>
   { id: 'SpinDrift', label: '360°漂移' },
   { id: 'OrbToss', label: '抛星光球' },
   { id: 'WaveSmile', label: '挥手眨眼' },
+  { id: 'WheelHop', label: '原地小跳' },
+  { id: 'SaluteBow', label: '欠身敬礼' },
 ]
 
 export const WHEELED_DOG_MOTION_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'DogIdle', label: '狗态待机' },
   { id: 'DogTrot', label: '前爪小跑' },
+  { id: 'DogSitShake', label: '坐下握手' },
+  { id: 'DogPlayBow', label: '撒娇俯身' },
+]
+
+export const WHEELED_CAR_MOTION_PRESETS: Array<{ id: string; label: string }> = [
+  { id: 'CarIdle', label: '低趴怠速' },
+  { id: 'CarCruise', label: '四轮巡航' },
+  { id: 'CarDrift', label: '四轮漂移' },
 ]
 
 export const HUMANOID_MOTION_PRESETS = BASIC_MOTION_PRESETS
@@ -120,7 +132,7 @@ export const HEAD_MASK_PRESETS: HeadMaskPreset[] = [
   },
   {
     id: 'iron',
-    label: '赤金战甲',
+    label: '钢铁侠',
     subtitle: '硬核折面 · 3D 钛金机甲',
     accentColor: '#fbbf24',
     scanColor: '#fbbf24',

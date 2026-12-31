@@ -1,11 +1,33 @@
-import { Component, Suspense, useEffect, useMemo, useRef, type MutableRefObject, type ReactNode } from 'react'
+import {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { HeadMaskId, LightingMode, MaterialConfig, MotionState, RobotSlotId } from '../types'
 import { buildIndustrialCadMaterial } from '../utils/industrialMaterials'
-import { HumanoidPlaceholder, WheeledPlaceholder } from './PlaceholderRobots'
+import {
+  attachBodySkinShader,
+  createBodySkinUniforms,
+  getHumanoidBodyZone,
+  type BodySkinUniforms,
+} from '../utils/bodySkinShader'
+import {
+  attachSpawnRevealShader,
+  createSpawnRevealUniforms,
+  type SpawnRevealUniforms,
+} from '../utils/spawnRevealShader'
+import { HoloSpawnVfx, type SpawnPhase } from './HoloSpawnVfx'
 import { HeadMaskSystem } from './HeadMaskSystem'
 import { StarlightVfx } from './StarlightVfx'
 import { WheeledEyeTransferVfx } from './WheeledEyeTransferVfx'
@@ -18,7 +40,7 @@ interface ErrorBoundaryState {
 }
 
 class ModelErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
+  { resetKey: string | null; onError?: () => void; children: ReactNode },
   ErrorBoundaryState
 > {
   state: ErrorBoundaryState = { hasError: false }
@@ -27,14 +49,18 @@ class ModelErrorBoundary extends Component<
     return { hasError: true }
   }
 
-  componentDidUpdate(prevProps: { children: ReactNode }) {
-    if (prevProps.children !== this.props.children && this.state.hasError) {
+  componentDidCatch() {
+    this.props.onError?.()
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string | null }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
       this.setState({ hasError: false })
     }
   }
 
   render() {
-    if (this.state.hasError) return this.props.fallback
+    if (this.state.hasError) return null
     return this.props.children
   }
 }
@@ -45,6 +71,12 @@ interface NormalizedGlbProps {
   targetHeight: number
   config: MaterialConfig
   lightingMode: LightingMode
+  spawnUniforms: SpawnRevealUniforms
+  bodySkinUniforms?: BodySkinUniforms
+  onReadyToReveal: () => void
+  steerAngleRef?: MutableRefObject<number>
+  duoMasterTimeRef?: MutableRefObject<number>
+  isDuoMaster?: boolean
   motion?: MotionState
   duoShowActive?: boolean
   syncSignal?: number
@@ -145,6 +177,12 @@ function NormalizedGlb({
   targetHeight,
   config,
   lightingMode,
+  spawnUniforms,
+  bodySkinUniforms,
+  onReadyToReveal,
+  steerAngleRef,
+  duoMasterTimeRef,
+  isDuoMaster = false,
   motion,
   duoShowActive = false,
   syncSignal = 0,
@@ -161,12 +199,14 @@ function NormalizedGlb({
   const mixerRef = useRef<THREE.AnimationMixer | null>(null)
   const activeActionRef = useRef<THREE.AnimationAction | null>(null)
   const lastSyncSignalRef = useRef<number>(syncSignal)
+  const lastRevealedRootRef = useRef<THREE.Object3D | null>(null)
   const localPhaseRef = useRef<number>(0)
   const phaseRef = externalPhaseRef ?? localPhaseRef
 
   // 1. Clone hierarchy & normalize scale/grounding ONCE per GLB source (never resets animations!)
   const { normalized, restPose, origMaterials } = useMemo(() => {
     const clone = skeletonClone(scene)
+    clone.visible = false
     const savedMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
 
     clone.traverse((child) => {
@@ -221,8 +261,8 @@ function NormalizedGlb({
     }
   }, [animations, onClipsLoaded])
 
-  // 2. Apply PBR material enhancements in place without touching hierarchy or animation state
-  useEffect(() => {
+  // 2. Apply PBR material enhancements + spawn reveal shader synchronously before first paint
+  useLayoutEffect(() => {
     const createdMats: THREE.Material[] = []
     origMaterials.forEach((origMat, mesh) => {
       // Let HeadMaskSystem own ALL 5 sculpted 3D head sets on the humanoid robot
@@ -238,17 +278,46 @@ function NormalizedGlb({
       }
       if (Array.isArray(origMat)) {
         const nextArr = origMat.map((m) => {
-          const next = buildEnhancedMaterial(m, config, lightingMode)
+          let next = buildEnhancedMaterial(m, config, lightingMode)
+          if (next === m && next instanceof THREE.MeshStandardMaterial) {
+            next = next.clone()
+          }
           if (next !== m) createdMats.push(next)
+          if (
+            slotId === 'humanoid' &&
+            bodySkinUniforms &&
+            (m.name === 'Mat_CeramicWhite' || m.name === 'Mat_ShellAccent')
+          ) {
+            attachBodySkinShader(next, getHumanoidBodyZone(mesh.name), bodySkinUniforms)
+          }
+          attachSpawnRevealShader(next, spawnUniforms)
           return next
         })
         mesh.material = nextArr
       } else if (origMat) {
-        const next = buildEnhancedMaterial(origMat, config, lightingMode)
+        let next = buildEnhancedMaterial(origMat, config, lightingMode)
+        if (next === origMat && next instanceof THREE.MeshStandardMaterial) {
+          next = next.clone()
+        }
         if (next !== origMat) createdMats.push(next)
+        if (
+          slotId === 'humanoid' &&
+          bodySkinUniforms &&
+          (origMat.name === 'Mat_CeramicWhite' || origMat.name === 'Mat_ShellAccent')
+        ) {
+          attachBodySkinShader(next, getHumanoidBodyZone(mesh.name), bodySkinUniforms)
+        }
+        attachSpawnRevealShader(next, spawnUniforms)
         mesh.material = next
       }
     })
+
+    normalized.visible = true
+    if (lastRevealedRootRef.current !== normalized) {
+      lastRevealedRootRef.current = normalized
+      onReadyToReveal()
+    }
+
     return () => {
       for (const m of createdMats) {
         m.dispose()
@@ -256,8 +325,12 @@ function NormalizedGlb({
     }
   }, [
     slotId,
+    normalized,
     origMaterials,
     lightingMode,
+    spawnUniforms,
+    bodySkinUniforms,
+    onReadyToReveal,
     config.autoEnhanceGlb,
     config.surfaceSheen,
     config.emissiveBoost,
@@ -357,11 +430,48 @@ function NormalizedGlb({
     syncSignal,
   ])
 
+  const steerBonesRef = useRef<{ left: THREE.Object3D | null; right: THREE.Object3D | null }>({
+    left: null,
+    right: null,
+  })
+  const steerQuat = useMemo(() => new THREE.Quaternion(), [])
+  const steerAxisY = useMemo(() => new THREE.Vector3(0, 1, 0), [])
+
+  useEffect(() => {
+    if (slotId !== 'wheeled') return
+    let left: THREE.Object3D | null = null
+    let right: THREE.Object3D | null = null
+    normalized.traverse((obj) => {
+      if (obj.name === 'LeftFrontWheelSteer') left = obj
+      else if (obj.name === 'RightFrontWheelSteer') right = obj
+    })
+    steerBonesRef.current = { left, right }
+  }, [slotId, normalized])
+
   useFrame((_, delta) => {
     const mixer = mixerRef.current
     const act = activeActionRef.current
-    if (mixer && motion?.activeClip && motion.isPlaying) {
+    if (duoShowActive && motion?.activeClip === 'DuoShow' && act && duoMasterTimeRef) {
+      const dur = act.getClip().duration
+      if (isDuoMaster) {
+        if (mixer && motion.isPlaying) {
+          mixer.update(Math.min(delta, 0.05) * motion.speed)
+        }
+        duoMasterTimeRef.current = Math.min(act.time, Math.max(0, dur - 0.001))
+      } else if (mixer) {
+        act.time = Math.min(duoMasterTimeRef.current, Math.max(0, dur - 0.001))
+        mixer.update(0)
+      }
+    } else if (mixer && motion?.activeClip && motion.isPlaying) {
       mixer.update(Math.min(delta, 0.05) * motion.speed)
+    }
+    if (slotId === 'wheeled' && motion?.activeClip === 'CarCruise' && steerAngleRef) {
+      const ang = steerAngleRef.current
+      if (Math.abs(ang) > 0.001) {
+        steerQuat.setFromAxisAngle(steerAxisY, ang)
+        if (steerBonesRef.current.left) steerBonesRef.current.left.quaternion.multiply(steerQuat)
+        if (steerBonesRef.current.right) steerBonesRef.current.right.quaternion.multiply(steerQuat)
+      }
     }
     if (act) {
       const dur = act.getClip().duration
@@ -383,6 +493,8 @@ function NormalizedGlb({
           replaySignal={headMaskReplay}
           config={config}
           lightingMode={lightingMode}
+          spawnUniforms={spawnUniforms}
+          bodySkinUniforms={bodySkinUniforms}
         />
       )}
       {slotId === 'humanoid' && !duoShowActive && (
@@ -428,6 +540,8 @@ interface RobotSlotProps {
   stageRoam?: boolean
   livePosRef?: MutableRefObject<THREE.Vector3>
   externalPhaseRef?: MutableRefObject<number>
+  duoMasterTimeRef?: MutableRefObject<number>
+  isDuoMaster?: boolean
   customClip?: THREE.AnimationClip | null
   headMask?: HeadMaskId
   headMaskReplay?: number
@@ -456,6 +570,8 @@ export function RobotSlot({
   stageRoam = true,
   livePosRef,
   externalPhaseRef,
+  duoMasterTimeRef,
+  isDuoMaster,
   customClip,
   headMask,
   headMaskReplay,
@@ -466,6 +582,7 @@ export function RobotSlot({
 }: RobotSlotProps) {
   const slotGroupRef = useRef<THREE.Group>(null)
   const internalPhaseRef = useRef<number>(0)
+  const steerAngleRef = useRef<number>(0)
   const phaseRef = externalPhaseRef ?? internalPhaseRef
 
   const locoRef = useRef({
@@ -505,7 +622,7 @@ export function RobotSlot({
       stageRoam &&
       !duoShowActive &&
       ((slotId === 'humanoid' && (clip === 'Walk' || clip === 'Run' || clip === 'HeroLeap')) ||
-        (slotId === 'wheeled' && clip === 'DogTrot'))
+        (slotId === 'wheeled' && (clip === 'DogTrot' || clip === 'CarCruise')))
 
     if (duoShowActive || !stageRoam) {
       const step = 1 - Math.exp(-dt * 6.5)
@@ -513,6 +630,7 @@ export function RobotSlot({
       loco.z += (homeZ - loco.z) * step
       loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
       loco.bank += (0 - loco.bank) * step
+      steerAngleRef.current += (0 - steerAngleRef.current) * step
       loco.wasRoam = false
     } else if (isOvalRoam) {
       if (!loco.wasRoam) {
@@ -534,10 +652,16 @@ export function RobotSlot({
       } else if (clip === 'DogTrot') {
         linearSpeed = 0.96 * speedMult
         maxBank = 0.045
+      } else if (clip === 'CarCruise') {
+        linearSpeed = 1.68 * speedMult
+        maxBank = 0.075
       } else if (clip === 'HeroLeap') {
-        // Only propel forward during airborne window [0.50, 0.70] so crouch/land never slide!
-        if (u >= 0.50 && u <= 0.70) {
-          linearSpeed = 2.6 * Math.sin(Math.PI * ((u - 0.50) / 0.20)) * speedMult
+        // Match exact airborne window [0.36, 0.65] with constant-vx ballistic cruise profile
+        if (u >= 0.36 && u <= 0.65) {
+          const p = (u - 0.36) / 0.29
+          const edge = Math.min(1, p / 0.12, (1 - p) / 0.12)
+          const cruise = edge * edge * (3 - 2 * edge)
+          linearSpeed = 1.75 * cruise * speedMult
           maxBank = 0.03
         }
       }
@@ -562,11 +686,36 @@ export function RobotSlot({
       const yawDiff = shortestAngleDiff(loco.yaw, targetYaw)
       loco.yaw += yawDiff * yawStep
 
+      const targetSteer =
+        clip === 'CarCruise' && isPlaying
+          ? THREE.MathUtils.clamp(yawDiff * 1.35, -0.42, 0.42)
+          : 0
+      steerAngleRef.current += (targetSteer - steerAngleRef.current) * (1 - Math.exp(-dt * 8.0))
+
       const targetBank =
         isPlaying && linearSpeed > 0.05
           ? THREE.MathUtils.clamp(-yawDiff * 0.28, -maxBank, maxBank)
           : 0
       loco.bank += (targetBank - loco.bank) * (1 - Math.exp(-dt * 6.0))
+    } else if (slotId === 'wheeled' && clip === 'CarDrift') {
+      loco.wasRoam = false
+      steerAngleRef.current += (0 - steerAngleRef.current) * (1 - Math.exp(-dt * 8.0))
+      const u = phaseRef.current
+      let targetX = homeX
+      let targetZ = homeZ
+      let targetBank = 0
+      if (u >= 0.12 && u <= 0.86) {
+        const p = (u - 0.12) / 0.74
+        const env = Math.sin(Math.PI * p)
+        targetX = homeX - 0.46 * env * Math.sin(2 * Math.PI * p)
+        targetZ = homeZ + 0.42 * env * (1 - Math.cos(2 * Math.PI * p)) * 0.5
+        targetBank = 0.075 * env * Math.cos(2 * Math.PI * p)
+      }
+      const step = 1 - Math.exp(-dt * 7.5)
+      loco.x += (targetX - loco.x) * step
+      loco.z += (targetZ - loco.z) * step
+      loco.yaw += shortestAngleDiff(loco.yaw, rotationY) * step
+      loco.bank += (targetBank - loco.bank) * step
     } else if (slotId === 'wheeled' && clip === 'SpinDrift') {
       loco.wasRoam = false
       const u = phaseRef.current
@@ -613,24 +762,61 @@ export function RobotSlot({
   })
 
   const targetHeight = slotId === 'humanoid' ? 1.76 : 1.66
-  const fallback =
-    slotId === 'humanoid' ? (
-      <HumanoidPlaceholder config={config} />
-    ) : (
-      <WheeledPlaceholder config={config} />
-    )
+  const spawnUniformsRef = useRef<SpawnRevealUniforms | null>(null)
+  if (!spawnUniformsRef.current) {
+    spawnUniformsRef.current = createSpawnRevealUniforms('#34e8ff')
+  }
+  const bodySkinUniformsRef = useRef<BodySkinUniforms | null>(null)
+  if (slotId === 'humanoid' && !bodySkinUniformsRef.current) {
+    bodySkinUniformsRef.current = createBodySkinUniforms(headMask ?? 'default')
+  }
+  const [spawnPhase, setSpawnPhase] = useState<SpawnPhase>('loading')
+
+  useLayoutEffect(() => {
+    const u = spawnUniformsRef.current!
+    u.uSpawnActive.value = 1
+    u.uSpawnY.value = -0.15
+    u.uSpawnFlash.value = 0
+    setSpawnPhase('loading')
+  }, [modelUrl])
+
+  const handleReadyToReveal = useCallback(() => {
+    setSpawnPhase('materializing')
+  }, [])
+
+  const handleMaterializeComplete = useCallback(() => {
+    setSpawnPhase('ready')
+  }, [])
+
+  const handleModelError = useCallback(() => {
+    setSpawnPhase('error')
+  }, [])
 
   return (
     <group ref={slotGroupRef} position={position} rotation={[0, rotationY, 0]}>
-      {modelUrl ? (
-        <ModelErrorBoundary fallback={fallback}>
-          <Suspense fallback={fallback}>
+      <HoloSpawnVfx
+        slotId={slotId}
+        targetHeight={targetHeight}
+        phase={spawnPhase}
+        spawnUniforms={spawnUniformsRef.current}
+        lightingMode={lightingMode}
+        onMaterializeComplete={handleMaterializeComplete}
+      />
+      {modelUrl && (
+        <ModelErrorBoundary resetKey={modelUrl} onError={handleModelError}>
+          <Suspense fallback={null}>
             <NormalizedGlb
               slotId={slotId}
               url={modelUrl}
               targetHeight={targetHeight}
               config={config}
               lightingMode={lightingMode}
+              spawnUniforms={spawnUniformsRef.current}
+              bodySkinUniforms={bodySkinUniformsRef.current ?? undefined}
+              onReadyToReveal={handleReadyToReveal}
+              steerAngleRef={steerAngleRef}
+              duoMasterTimeRef={duoMasterTimeRef}
+              isDuoMaster={isDuoMaster}
               motion={motion}
               duoShowActive={duoShowActive}
               syncSignal={syncSignal}
@@ -645,8 +831,6 @@ export function RobotSlot({
             />
           </Suspense>
         </ModelErrorBoundary>
-      ) : (
-        fallback
       )}
     </group>
   )

@@ -104,6 +104,19 @@ export function DuoShowVfx({
   const wHips = useMemo(() => new THREE.Vector3(1.05, 0.80, 0), [])
   const tmpA = useMemo(() => new THREE.Vector3(), [])
   const tmpB = useMemo(() => new THREE.Vector3(), [])
+  const rootGroupRef = useRef<THREE.Group>(null)
+  const prewarmedRef = useRef(false)
+
+  // Cache bone references once per loaded GLB (zero per-frame DFS traversal!)
+  const cachedBones = useMemo(
+    () => ({
+      hl: humanoidRoot?.getObjectByName('mixamorigLeftHand') ?? null,
+      wl: wheeledRoot?.getObjectByName('LeftHand') ?? null,
+      wr: wheeledRoot?.getObjectByName('RightHand') ?? null,
+      wh: wheeledRoot?.getObjectByName('Hips') ?? null,
+    }),
+    [humanoidRoot, wheeledRoot]
+  )
 
   const boost = lightingMode === 'cyber' ? 2.4 : 1.35
 
@@ -335,18 +348,38 @@ export function DuoShowVfx({
   }, [assets])
 
   useFrame((state) => {
-    if (!active || !enabled) return
+    const root = rootGroupRef.current
+    if (!root) return
+
+    // Pre-warm all 6 acts' shaders/buffers at microscopic scale on frame 1 so act switches never hitch
+    if (!prewarmedRef.current) {
+      prewarmedRef.current = true
+      root.visible = true
+      root.scale.setScalar(0.0001)
+      if (driftGroupRef.current) driftGroupRef.current.visible = true
+      if (orbGroupRef.current) orbGroupRef.current.visible = true
+      if (butterflyGroupRef.current) butterflyGroupRef.current.visible = true
+      if (stardustRef.current) stardustRef.current.visible = true
+      if (bumpGroupRef.current) bumpGroupRef.current.visible = true
+      if (giftGroupRef.current) giftGroupRef.current.visible = true
+      return
+    }
+
+    if (!active || !enabled) {
+      root.visible = false
+      root.scale.setScalar(1)
+      return
+    }
+
+    root.visible = true
+    root.scale.setScalar(1)
     const u = phaseRef.current
     const t = state.clock.elapsedTime
 
-    const hl = humanoidRoot?.getObjectByName('mixamorigLeftHand')
-    const wl = wheeledRoot?.getObjectByName('LeftHand')
-    const wr = wheeledRoot?.getObjectByName('RightHand')
-    const wh = wheeledRoot?.getObjectByName('Hips')
-    if (hl) hl.getWorldPosition(hLeftHand)
-    if (wl) wl.getWorldPosition(wLeftHand)
-    if (wr) wr.getWorldPosition(wRightHand)
-    if (wh) wh.getWorldPosition(wHips)
+    if (cachedBones.hl) cachedBones.hl.getWorldPosition(hLeftHand)
+    if (cachedBones.wl) cachedBones.wl.getWorldPosition(wLeftHand)
+    if (cachedBones.wr) cachedBones.wr.getWorldPosition(wRightHand)
+    if (cachedBones.wh) cachedBones.wh.getWorldPosition(wHips)
 
     // Act 2: 元仔 360° drift glow rings on wet floor
     const isDrift = u >= 0.195 && u <= 0.335
@@ -501,50 +534,48 @@ export function DuoShowVfx({
     }
   })
 
-  if (!active || !enabled) return null
-
   return (
-    <group>
+    <group ref={rootGroupRef}>
       {/* Act 2: 元仔 drift floor rings */}
       <group ref={driftGroupRef} visible={false}>
-        <mesh ref={driftRing1Ref} geometry={assets.geoDriftRing} material={assets.matMagenta} />
-        <mesh ref={driftRing2Ref} geometry={assets.geoDriftRing} material={assets.matCyan} />
+        <mesh ref={driftRing1Ref} geometry={assets.geoDriftRing} material={assets.matMagenta} frustumCulled={false} />
+        <mesh ref={driftRing2Ref} geometry={assets.geoDriftRing} material={assets.matCyan} frustumCulled={false} />
       </group>
 
       {/* Act 3: Starlight Orb */}
       <group ref={orbGroupRef} visible={false}>
-        <mesh geometry={assets.geoOrbCore} material={assets.matWhite} />
-        <mesh geometry={assets.geoOrbHalo} material={assets.matCyan} />
-        <mesh position={[0.11, 0, 0]} geometry={assets.geoMicroSpark} material={assets.matWhite} />
-        <mesh position={[-0.095, 0.035, 0.035]} geometry={assets.geoMicroSpark} material={assets.matViolet} />
+        <mesh geometry={assets.geoOrbCore} material={assets.matWhite} frustumCulled={false} />
+        <mesh geometry={assets.geoOrbHalo} material={assets.matCyan} frustumCulled={false} />
+        <mesh position={[0.11, 0, 0]} geometry={assets.geoMicroSpark} material={assets.matWhite} frustumCulled={false} />
+        <mesh position={[-0.095, 0.035, 0.035]} geometry={assets.geoMicroSpark} material={assets.matViolet} frustumCulled={false} />
       </group>
 
       {/* Act 4: Stage-wide Butterflies & Bokeh Stardust */}
       <group ref={butterflyGroupRef} visible={false}>
         {assets.butterflySeeds.map((s, i) => (
           <group key={i}>
-            <mesh geometry={assets.geoWing} material={s.isViolet ? assets.matViolet : assets.matCyan} />
-            <mesh geometry={assets.geoWing} material={s.isViolet ? assets.matViolet : assets.matCyan} scale={[-1, 1, 1]} />
+            <mesh geometry={assets.geoWing} material={s.isViolet ? assets.matViolet : assets.matCyan} frustumCulled={false} />
+            <mesh geometry={assets.geoWing} material={s.isViolet ? assets.matViolet : assets.matCyan} scale={[-1, 1, 1]} frustumCulled={false} />
           </group>
         ))}
       </group>
-      <points ref={stardustRef} geometry={assets.geoDust} material={assets.matDust} visible={false} />
+      <points ref={stardustRef} geometry={assets.geoDust} material={assets.matDust} visible={false} frustumCulled={false} />
 
       {/* Act 5: Dual Fist-Bump Shockwave */}
       <group ref={bumpGroupRef} visible={false}>
-        <mesh ref={bumpOuterRef} geometry={assets.geoBumpRing} material={assets.matRing} />
-        <mesh ref={bumpInnerRef} geometry={assets.geoBumpRing} material={assets.matRingInner} />
-        <points ref={bumpSparksRef} geometry={assets.geoBumpSparks} material={assets.matBumpSparks} />
+        <mesh ref={bumpOuterRef} geometry={assets.geoBumpRing} material={assets.matRing} frustumCulled={false} />
+        <mesh ref={bumpInnerRef} geometry={assets.geoBumpRing} material={assets.matRingInner} frustumCulled={false} />
+        <points ref={bumpSparksRef} geometry={assets.geoBumpSparks} material={assets.matBumpSparks} frustumCulled={false} />
       </group>
 
       {/* Act 6: 3D 5-Point Star Finale */}
       <group ref={giftGroupRef} visible={false}>
         <group ref={giftStarRef}>
-          <mesh geometry={assets.geoStar} material={assets.matStarCore} />
-          <mesh geometry={assets.geoStar} material={assets.matCyan} scale={1.12} />
-          <mesh geometry={assets.geoStarHalo} material={assets.matCyan} rotation={[Math.PI * 0.5, 0, 0]} />
+          <mesh geometry={assets.geoStar} material={assets.matStarCore} frustumCulled={false} />
+          <mesh geometry={assets.geoStar} material={assets.matCyan} scale={1.12} frustumCulled={false} />
+          <mesh geometry={assets.geoStarHalo} material={assets.matCyan} rotation={[Math.PI * 0.5, 0, 0]} frustumCulled={false} />
         </group>
-        <points ref={giftSparksRef} geometry={assets.geoGiftSparks} material={assets.matGiftSparks} />
+        <points ref={giftSparksRef} geometry={assets.geoGiftSparks} material={assets.matGiftSparks} frustumCulled={false} />
       </group>
     </group>
   )

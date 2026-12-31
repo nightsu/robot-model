@@ -218,3 +218,313 @@ export function getNanoSparkTexture(): THREE.CanvasTexture {
   nanoSparkTexCache = tex
   return tex
 }
+
+const CHEST_SIZE = 512
+let spiderChestCache: THREE.CanvasTexture | null = null
+let milesChestCache: THREE.CanvasTexture | null = null
+let gwenChestCache: THREE.CanvasTexture | null = null
+let ironChestCache: THREE.CanvasTexture | null = null
+
+function makeChestCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas')
+  c.width = CHEST_SIZE
+  c.height = CHEST_SIZE
+  return [c, c.getContext('2d')!]
+}
+
+function drawClassicSpiderEmblem(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  fill: string,
+  stroke?: string
+) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(scale, scale)
+  ctx.fillStyle = fill
+  ctx.strokeStyle = stroke ?? fill
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  // Legs (4 per side)
+  const legs: Array<Array<[number, number]>> = [
+    [[14, -22], [38, -56], [56, -110], [66, -138]],
+    [[18, -8], [58, -32], [86, -80], [98, -112]],
+    [[18, 10], [64, 2], [94, 52], [100, 108]],
+    [[12, 24], [48, 36], [68, 92], [58, 148]],
+  ]
+  for (const sgn of [-1, 1]) {
+    ctx.lineWidth = 10
+    for (const pts of legs) {
+      ctx.beginPath()
+      ctx.moveTo(sgn * pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(sgn * pts[i][0], pts[i][1])
+      }
+      ctx.stroke()
+    }
+  }
+
+  // Head/thorax
+  ctx.beginPath()
+  ctx.ellipse(0, -18, 18, 22, 0, 0, Math.PI * 2)
+  ctx.fill()
+  // Abdomen
+  ctx.beginPath()
+  ctx.ellipse(0, 26, 22, 34, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawGraffitiSpiderEmblem(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number
+) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(scale, scale)
+
+  // Soft Brooklyn spray mist halo
+  const mist = ctx.createRadialGradient(0, 0, 12, 0, 0, 145)
+  mist.addColorStop(0.0, 'rgba(255, 30, 62, 0.36)')
+  mist.addColorStop(1.0, 'rgba(255, 30, 62, 0.0)')
+  ctx.fillStyle = mist
+  ctx.beginPath()
+  ctx.arc(0, 0, 145, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.strokeStyle = '#ff1f42'
+  ctx.fillStyle = '#ff1f42'
+  ctx.lineJoin = 'miter'
+  ctx.lineCap = 'square'
+
+  // Angular sharp Miles Spider-Verse spray emblem legs
+  const legs: Array<Array<[number, number]>> = [
+    [[12, -26], [36, -68], [52, -138]],
+    [[16, -8], [62, -40], [104, -104]],
+    [[18, 8], [68, 20], [108, 96]],
+    [[12, 22], [44, 52], [58, 152]],
+  ]
+  for (const sgn of [-1, 1]) {
+    ctx.lineWidth = 11
+    for (const pts of legs) {
+      ctx.beginPath()
+      ctx.moveTo(sgn * pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(sgn * pts[i][0], pts[i][1])
+      ctx.stroke()
+    }
+  }
+
+  // Sharp angular diamond body
+  ctx.beginPath()
+  ctx.moveTo(0, -48)
+  ctx.lineTo(22, -8)
+  ctx.lineTo(14, 10)
+  ctx.lineTo(26, 32)
+  ctx.lineTo(0, 74)
+  ctx.lineTo(-26, 32)
+  ctx.lineTo(-14, 10)
+  ctx.lineTo(-22, -8)
+  ctx.closePath()
+  ctx.fill()
+
+  // Subtle graffiti paint spatter
+  for (let i = 0; i < 16; i++) {
+    const a = (i * 2.3999) % (Math.PI * 2)
+    const r = 55 + ((i * 37) % 85)
+    ctx.beginPath()
+    ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2 + (i % 4), 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+/** Peter B. Parker Spider-Verse chest shield: crimson web + bold black spider emblem */
+export function getSpiderChestEmblemTexture(): THREE.CanvasTexture {
+  if (spiderChestCache) return spiderChestCache
+  const [c, ctx] = makeChestCanvas()
+  const rg = ctx.createRadialGradient(256, 256, 20, 256, 256, 360)
+  rg.addColorStop(0.0, '#e3243b')
+  rg.addColorStop(0.65, '#bc162b')
+  rg.addColorStop(1.0, '#7a0c1b')
+  ctx.fillStyle = rg
+  ctx.fillRect(0, 0, CHEST_SIZE, CHEST_SIZE)
+
+  drawHexGrid(ctx, CHEST_SIZE, CHEST_SIZE, 10, 'rgba(30, 0, 8, 0.22)', 1.0)
+  drawSpiderWeb(ctx, 256, 256, 18, 8, 380, 'rgba(12, 10, 18, 0.92)', 3.6, 0.085)
+  drawClassicSpiderEmblem(ctx, 256, 260, 0.96, '#0d0d14')
+
+  spiderChestCache = finishTexture(c, false)
+  return spiderChestCache
+}
+
+/** Miles Morales Spider-Verse chest shield: ink-black + graffiti crimson spider + shoulder slashes */
+export function getMilesChestEmblemTexture(): THREE.CanvasTexture {
+  if (milesChestCache) return milesChestCache
+  const [c, ctx] = makeChestCanvas()
+  const rg = ctx.createRadialGradient(256, 240, 24, 256, 256, 360)
+  rg.addColorStop(0.0, '#1a1c2d')
+  rg.addColorStop(0.6, '#10121e')
+  rg.addColorStop(1.0, '#090a12')
+  ctx.fillStyle = rg
+  ctx.fillRect(0, 0, CHEST_SIZE, CHEST_SIZE)
+
+  drawHexGrid(ctx, CHEST_SIZE, CHEST_SIZE, 12, 'rgba(70, 74, 118, 0.16)', 1.0)
+
+  // Signature Miles red upper V-slash shoulder accents
+  ctx.fillStyle = 'rgba(255, 26, 58, 0.85)'
+  ctx.beginPath()
+  ctx.moveTo(0, 0)
+  ctx.lineTo(130, 0)
+  ctx.lineTo(0, 150)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(CHEST_SIZE, 0)
+  ctx.lineTo(CHEST_SIZE - 130, 0)
+  ctx.lineTo(CHEST_SIZE, 150)
+  ctx.closePath()
+  ctx.fill()
+
+  drawGraffitiSpiderEmblem(ctx, 256, 262, 1.04)
+
+  milesChestCache = finishTexture(c, false)
+  return milesChestCache
+}
+
+/** Spider-Gwen chest shield: pearl-white torso + black side/shoulder framing + magenta/cyan accent lines */
+export function getGwenChestEmblemTexture(): THREE.CanvasTexture {
+  if (gwenChestCache) return gwenChestCache
+  const [c, ctx] = makeChestCanvas()
+  const rg = ctx.createRadialGradient(256, 230, 40, 256, 256, 340)
+  rg.addColorStop(0.0, '#f8fafc')
+  rg.addColorStop(0.7, '#ebf0f8')
+  rg.addColorStop(1.0, '#d5dfef')
+  ctx.fillStyle = rg
+  ctx.fillRect(0, 0, CHEST_SIZE, CHEST_SIZE)
+
+  // Signature Gwen black athletic side rib panels
+  ctx.fillStyle = '#12131d'
+  ctx.beginPath()
+  ctx.moveTo(0, 110)
+  ctx.quadraticCurveTo(96, 260, 62, 512)
+  ctx.lineTo(0, 512)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(CHEST_SIZE, 110)
+  ctx.quadraticCurveTo(CHEST_SIZE - 96, 260, CHEST_SIZE - 62, 512)
+  ctx.lineTo(CHEST_SIZE, 512)
+  ctx.closePath()
+  ctx.fill()
+
+  // Hot-magenta & electric-cyan edge piping
+  ctx.lineWidth = 10
+  ctx.strokeStyle = '#ff2a94'
+  ctx.beginPath()
+  ctx.moveTo(6, 108)
+  ctx.quadraticCurveTo(104, 260, 70, 512)
+  ctx.stroke()
+  ctx.strokeStyle = '#22e5ff'
+  ctx.beginPath()
+  ctx.moveTo(CHEST_SIZE - 6, 108)
+  ctx.quadraticCurveTo(CHEST_SIZE - 104, 260, CHEST_SIZE - 70, 512)
+  ctx.stroke()
+
+  // Sleek subtle top collar trim
+  ctx.fillStyle = '#ff2a94'
+  ctx.fillRect(0, 0, CHEST_SIZE, 22)
+  ctx.fillStyle = '#22e5ff'
+  ctx.fillRect(0, 22, CHEST_SIZE, 8)
+
+  gwenChestCache = finishTexture(c, false)
+  return gwenChestCache
+}
+
+/** Iron Man Mk85 chest armor shield: deep metallic crimson + warm gold trim panels + glowing Arc Reactor core */
+export function getIronChestReactorTexture(): THREE.CanvasTexture {
+  if (ironChestCache) return ironChestCache
+  const [c, ctx] = makeChestCanvas()
+  const rg = ctx.createLinearGradient(0, 0, 0, CHEST_SIZE)
+  rg.addColorStop(0.0, '#9f0d1b')
+  rg.addColorStop(0.5, '#7c0813')
+  rg.addColorStop(1.0, '#4f040b')
+  ctx.fillStyle = rg
+  ctx.fillRect(0, 0, CHEST_SIZE, CHEST_SIZE)
+
+  // Warm gold angular Mk85 pectoral border framing
+  ctx.strokeStyle = '#e6b65c'
+  ctx.lineWidth = 18
+  ctx.beginPath()
+  ctx.moveTo(30, 56)
+  ctx.lineTo(185, 36)
+  ctx.lineTo(256, 72)
+  ctx.lineTo(327, 36)
+  ctx.lineTo(482, 56)
+  ctx.lineTo(458, 355)
+  ctx.lineTo(340, 480)
+  ctx.lineTo(172, 480)
+  ctx.lineTo(54, 355)
+  ctx.closePath()
+  ctx.stroke()
+
+  // Fine dark panel seams
+  ctx.strokeStyle = 'rgba(12, 10, 14, 0.72)'
+  ctx.lineWidth = 5
+  ctx.beginPath()
+  ctx.moveTo(256, 72)
+  ctx.lineTo(256, 175)
+  ctx.moveTo(256, 338)
+  ctx.lineTo(256, 480)
+  ctx.moveTo(54, 256)
+  ctx.lineTo(160, 256)
+  ctx.moveTo(352, 256)
+  ctx.lineTo(458, 256)
+  ctx.stroke()
+
+  // Iconic glowing Mk85 rounded-triangular/circular Arc Reactor at exact center (256, 256)
+  const glow = ctx.createRadialGradient(256, 256, 16, 256, 256, 130)
+  glow.addColorStop(0.0, 'rgba(235, 252, 255, 1.0)')
+  glow.addColorStop(0.45, 'rgba(92, 224, 255, 0.85)')
+  glow.addColorStop(0.75, 'rgba(40, 165, 255, 0.22)')
+  glow.addColorStop(1.0, 'rgba(40, 165, 255, 0.0)')
+  ctx.fillStyle = glow
+  ctx.beginPath()
+  ctx.arc(256, 256, 130, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Dark housing bezel
+  ctx.fillStyle = '#18202c'
+  ctx.beginPath()
+  ctx.moveTo(256, 342)
+  ctx.lineTo(166, 206)
+  ctx.lineTo(346, 206)
+  ctx.closePath()
+  ctx.fill()
+  ctx.lineWidth = 10
+  ctx.strokeStyle = '#e6b65c'
+  ctx.stroke()
+
+  // Inner bright cyan-white reactor core
+  ctx.fillStyle = '#d8faff'
+  ctx.beginPath()
+  ctx.moveTo(256, 322)
+  ctx.lineTo(186, 218)
+  ctx.lineTo(326, 218)
+  ctx.closePath()
+  ctx.fill()
+
+  // Reactor outer luminous circle ring
+  ctx.strokeStyle = '#e8fbff'
+  ctx.lineWidth = 9
+  ctx.beginPath()
+  ctx.arc(256, 252, 34, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ironChestCache = finishTexture(c, false)
+  return ironChestCache
+}

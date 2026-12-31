@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { HEAD_MASK_PRESETS, type HeadMaskId, type LightingMode, type MaterialConfig } from '../types'
+import { HEAD_MASK_TO_INDEX, type BodySkinUniforms } from '../utils/bodySkinShader'
+import { attachSpawnRevealShader, type SpawnRevealUniforms } from '../utils/spawnRevealShader'
 import {
   getGwenHoodInnerTexture,
   getGwenWhiteMaskTexture,
@@ -10,9 +12,19 @@ import {
   getSpiderWebTexture,
 } from '../utils/headMasks'
 
-const SCAN_DURATION = 1.25
-const BOOT_FLASH_DURATION = 0.28
+const SCAN_DURATION = 0.58
+const BODY_SCAN_START = 0.44
+const BODY_SCAN_END = 1.65
+const BOOT_FLASH_DURATION = 0.30
 const SPARK_COUNT = 56
+
+const CHEST_LED_STYLE: Record<HeadMaskId, { color: string; mult: number }> = {
+  default: { color: '#2ee6ff', mult: 1.0 },
+  spider: { color: '#ff3350', mult: 1.1 },
+  miles: { color: '#ff1f40', mult: 1.1 },
+  gwen: { color: '#22e5ff', mult: 1.1 },
+  iron: { color: '#d8f8ff', mult: 1.65 },
+}
 
 type TexMode = 'none' | 'spider' | 'miles' | 'gwenFace' | 'gwenHoodInner'
 
@@ -108,17 +120,19 @@ function buildMorphMaterial(
     emissive.set('#f02082')
     baseEmissive = 0.55
   } else if (mName === 'Mat_IronGold') {
-    roughness = 0.25
-    metalness = 0.78
-    clearcoat = 0.35
-    clearcoatRoughness = 0.12
-    envMapIntensity = isStudio ? 1.15 : 1.55
-  } else if (mName === 'Mat_IronCrimson') {
+    baseColor.set('#e6b65c')
     roughness = 0.22
-    metalness = 0.76
-    clearcoat = 0.85
-    clearcoatRoughness = 0.06
-    envMapIntensity = isStudio ? 1.05 : 1.45
+    metalness = 0.88
+    clearcoat = 0.40
+    clearcoatRoughness = 0.10
+    envMapIntensity = isStudio ? 1.25 : 1.65
+  } else if (mName === 'Mat_IronCrimson') {
+    baseColor.set('#9e0c18')
+    roughness = 0.19
+    metalness = 0.84
+    clearcoat = 0.95
+    clearcoatRoughness = 0.05
+    envMapIntensity = isStudio ? 1.15 : 1.55
   } else if (mName === 'Mat_AnodizedGunmetal' || mName === 'Mat_TitaniumCap') {
     envMapIntensity = isStudio ? 0.78 : 1.18
   } else if (mName === 'Mat_MatteRubber') {
@@ -326,6 +340,8 @@ interface HeadMaskSystemProps {
   replaySignal?: number
   config: MaterialConfig
   lightingMode: LightingMode
+  spawnUniforms?: SpawnRevealUniforms
+  bodySkinUniforms?: BodySkinUniforms
 }
 
 const HEAD_SET_PREFIXES: Record<HeadMaskId, string> = {
@@ -342,9 +358,12 @@ export function HeadMaskSystem({
   replaySignal = 0,
   config,
   lightingMode,
+  spawnUniforms,
+  bodySkinUniforms,
 }: HeadMaskSystemProps) {
   const bundlesRef = useRef<Record<HeadMaskId, HeadSetBundle> | null>(null)
   const anchorMeshRef = useRef<THREE.Mesh | null>(null)
+  const chestLedMeshRef = useRef<THREE.Mesh | null>(null)
   const headBoundsRef = useRef<{ minY: number; maxY: number; center: THREE.Vector3 }>({
     minY: 1.494,
     maxY: 1.768,
@@ -361,6 +380,9 @@ export function HeadMaskSystem({
   const ringOuterRef = useRef<THREE.Mesh>(null)
   const ringDiscRef = useRef<THREE.Mesh>(null)
   const sparksRef = useRef<THREE.Points>(null)
+  const bodyRingGroupRef = useRef<THREE.Group>(null)
+  const bodyRingTorusRef = useRef<THREE.Mesh>(null)
+  const bodyRingDiscRef = useRef<THREE.Mesh>(null)
 
   const tempPos = useMemo(() => new THREE.Vector3(), [])
   const tempQuat = useMemo(() => new THREE.Quaternion(), [])
@@ -383,11 +405,12 @@ export function HeadMaskSystem({
 
   const sparkTex = useMemo(() => getNanoSparkTexture(), [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!humanoidRoot) return
 
     let defaultHelmet: THREE.Mesh | null = null
     let defaultVisor: THREE.Mesh | null = null
+    let chestLed: THREE.Mesh | null = null
     const rawBuckets: Record<HeadMaskId, THREE.Mesh[]> = {
       default: [],
       spider: [],
@@ -401,6 +424,7 @@ export function HeadMaskSystem({
       const mesh = obj as THREE.Mesh
       if (mesh.name === 'Head_HelmetShell') defaultHelmet = mesh
       if (mesh.name === 'Head_VisorGlass') defaultVisor = mesh
+      if (mesh.name === 'Torso_ChestLED_Core') chestLed = mesh
       for (const id of Object.keys(HEAD_SET_PREFIXES) as HeadMaskId[]) {
         if (mesh.name.startsWith(HEAD_SET_PREFIXES[id])) {
           rawBuckets[id].push(mesh)
@@ -408,6 +432,7 @@ export function HeadMaskSystem({
         }
       }
     })
+    chestLedMeshRef.current = chestLed
 
     if (!defaultHelmet || !defaultVisor) return
     const hMesh = defaultHelmet as THREE.Mesh
@@ -456,6 +481,9 @@ export function HeadMaskSystem({
       for (const mesh of meshes) {
         const orig = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
         const { mat, baseEmissive, isEmissive } = buildMorphMaterial(orig, mesh.name, id, uniforms, lightingMode)
+        if (spawnUniforms) {
+          attachSpawnRevealShader(mat, spawnUniforms)
+        }
         mesh.material = mat
         mesh.visible = id === currentMaskRef.current
         materials.push(mat)
@@ -519,6 +547,15 @@ export function HeadMaskSystem({
     lastTriggerRef.current = { mask: activeMask, replay: replaySignal }
 
     const scanHex = getScanColorFor(activeMask)
+    if (bodySkinUniforms) {
+      bodySkinUniforms.uPrevSkin.value = HEAD_MASK_TO_INDEX[prevId]
+      bodySkinUniforms.uNextSkin.value = HEAD_MASK_TO_INDEX[activeMask]
+      bodySkinUniforms.uBodyScanning.value = 1.0
+      bodySkinUniforms.uBodyScanY.value = 1.56
+      bodySkinUniforms.uBodyScanColor.value.set(scanHex)
+      bodySkinUniforms.uBodyBootFlash.value = 0.0
+    }
+
     for (const id of Object.keys(bundles) as HeadMaskId[]) {
       const b = bundles[id]
       if (id === prevId && id !== activeMask) {
@@ -551,17 +588,34 @@ export function HeadMaskSystem({
     for (const id of Object.keys(bundles) as HeadMaskId[]) {
       bundles[id].uniforms.uTime.value = tNow
     }
+    if (bodySkinUniforms) {
+      bodySkinUniforms.uBodyTime.value = tNow
+    }
+
+    // Keep chest LED core color synced with active skin (Arc Reactor ice-blue for Iron Man)
+    const chestLed = chestLedMeshRef.current
+    if (chestLed && chestLed.material instanceof THREE.MeshStandardMaterial) {
+      const st = CHEST_LED_STYLE[currentMaskRef.current]
+      chestLed.material.emissive.set(st.color)
+      chestLed.material.emissiveIntensity = config.emissiveBoost * st.mult
+    }
 
     const prevId = prevMaskRef.current
     const nextId = currentMaskRef.current
     const scanHex = getScanColorFor(nextId)
 
     let isScanning = false
+    let isBodyScanning = false
+    let bodyScanY = 1.52
+    let bodyScanP = 0
     let scanP = 1.0
 
     if (scanTimerRef.current >= 0) {
       scanTimerRef.current += dt
-      const rawP = Math.min(1, scanTimerRef.current / SCAN_DURATION)
+      const elapsed = scanTimerRef.current
+
+      // Phase 1: Head helmet scan (0.00 -> SCAN_DURATION)
+      const rawP = Math.min(1, elapsed / SCAN_DURATION)
       scanP = rawP < 0.5 ? 2 * rawP * rawP : 1 - Math.pow(-2 * rawP + 2, 2) / 2
       isScanning = rawP < 1
 
@@ -578,8 +632,53 @@ export function HeadMaskSystem({
           bundles[nextId].uniforms.uClipMode.value = 0.0
           for (const m of bundles[nextId].meshes) m.visible = true
         }
+      }
+
+      // Phase 2: Continuous body nano-skin sweep (BODY_SCAN_START -> BODY_SCAN_END)
+      if (elapsed >= BODY_SCAN_START && elapsed < BODY_SCAN_END) {
+        isBodyScanning = true
+        const bp = (elapsed - BODY_SCAN_START) / (BODY_SCAN_END - BODY_SCAN_START)
+        bodyScanP = bp < 0.5 ? 2 * bp * bp : 1 - Math.pow(-2 * bp + 2, 2) / 2
+        bodyScanY = THREE.MathUtils.lerp(1.52, -0.06, bodyScanP)
+        if (bodySkinUniforms) {
+          bodySkinUniforms.uBodyScanning.value = 1.0
+          bodySkinUniforms.uBodyScanY.value = bodyScanY
+        }
+      } else if (elapsed < BODY_SCAN_START) {
+        if (bodySkinUniforms) {
+          bodySkinUniforms.uBodyScanning.value = 1.0
+          bodySkinUniforms.uBodyScanY.value = 1.56
+        }
+      } else {
+        if (bodySkinUniforms) {
+          bodySkinUniforms.uBodyScanning.value = 0.0
+          bodySkinUniforms.uBodyScanY.value = -0.2
+          bodySkinUniforms.uPrevSkin.value = HEAD_MASK_TO_INDEX[nextId]
+          bodySkinUniforms.uNextSkin.value = HEAD_MASK_TO_INDEX[nextId]
+        }
         scanTimerRef.current = -1
         flashTimerRef.current = 0
+      }
+    }
+
+    if (bodyRingGroupRef.current) {
+      bodyRingGroupRef.current.visible = isBodyScanning
+      if (isBodyScanning) {
+        const prof = Math.sin(Math.PI * THREE.MathUtils.clamp(bodyScanP, 0.02, 0.98))
+        const rad = THREE.MathUtils.lerp(0.36, 0.28, bodyScanP) * (0.92 + 0.14 * prof)
+        bodyRingGroupRef.current.position.set(0, Math.max(0.02, bodyScanY), 0)
+        if (bodyRingTorusRef.current) {
+          bodyRingTorusRef.current.scale.set(rad, rad * 0.85, 1)
+          const bm = bodyRingTorusRef.current.material as THREE.MeshBasicMaterial
+          bm.color.set(scanHex)
+          bm.opacity = 0.92 * prof
+        }
+        if (bodyRingDiscRef.current) {
+          bodyRingDiscRef.current.scale.set(rad * 0.95, rad * 0.82, 1)
+          const dm = bodyRingDiscRef.current.material as THREE.MeshBasicMaterial
+          dm.color.set(scanHex)
+          dm.opacity = 0.22 * prof
+        }
       }
     }
 
@@ -594,6 +693,7 @@ export function HeadMaskSystem({
             e.mat.emissiveIntensity = e.baseIntensity * (config.emissiveBoost / 2.6)
           }
         }
+        if (bodySkinUniforms) bodySkinUniforms.uBodyBootFlash.value = 0.0
         flashTimerRef.current = -1
       } else {
         const pulse = Math.sin(Math.PI * fp)
@@ -603,6 +703,7 @@ export function HeadMaskSystem({
             e.mat.emissiveIntensity = e.baseIntensity * (config.emissiveBoost / 2.6) * (1.0 + pulse * 1.15)
           }
         }
+        if (bodySkinUniforms) bodySkinUniforms.uBodyBootFlash.value = pulse
       }
     }
 
@@ -660,45 +761,72 @@ export function HeadMaskSystem({
   })
 
   return (
-    <group ref={scanGroupRef} visible={false}>
-      <group ref={ringGroupRef}>
-        <mesh ref={ringOuterRef} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[1, 0.022, 12, 64]} />
+    <>
+      <group ref={scanGroupRef} visible={false}>
+        <group ref={ringGroupRef}>
+          <mesh ref={ringOuterRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[1, 0.022, 12, 64]} />
+            <meshBasicMaterial
+              color="#38e8ff"
+              transparent
+              opacity={0.92}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh ref={ringDiscRef} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.72, 1.0, 48]} />
+            <meshBasicMaterial
+              color="#38e8ff"
+              side={THREE.DoubleSide}
+              transparent
+              opacity={0.22}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <points ref={sparksRef} geometry={sparkGeo}>
+            <pointsMaterial
+              map={sparkTex}
+              color="#38e8ff"
+              size={0.032}
+              transparent
+              opacity={0.92}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+              sizeAttenuation
+            />
+          </points>
+        </group>
+      </group>
+      <group ref={bodyRingGroupRef} visible={false}>
+        <mesh ref={bodyRingTorusRef} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[1, 0.026, 12, 72]} />
           <meshBasicMaterial
             color="#38e8ff"
             transparent
-            opacity={0.92}
+            opacity={0.9}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
           />
         </mesh>
-        <mesh ref={ringDiscRef} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.72, 1.0, 48]} />
+        <mesh ref={bodyRingDiscRef} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.62, 1.0, 56]} />
           <meshBasicMaterial
             color="#38e8ff"
             side={THREE.DoubleSide}
             transparent
-            opacity={0.22}
+            opacity={0.2}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
           />
         </mesh>
-        <points ref={sparksRef} geometry={sparkGeo}>
-          <pointsMaterial
-            map={sparkTex}
-            color="#38e8ff"
-            size={0.032}
-            transparent
-            opacity={0.92}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            toneMapped={false}
-            sizeAttenuation
-          />
-        </points>
       </group>
-    </group>
+    </>
   )
 }
